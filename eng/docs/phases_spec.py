@@ -439,9 +439,13 @@ def get_py313_phases() -> list[dict[str, Any]]:
             "scope": "Every Function Trigger Execution",
             "summary": (
                 "`proxy_worker` stamps the `ContextEnabledTask` with `invocation_id` and awaits "
-                "`_library_worker.invocation_request(WorkerRequest)`. The runtime decodes inputs using its "
-                "cached `protos`, coordinates `http_v2` streaming or `SdkType` bindings (`python-extensions`), "
-                "executes async on `uvloop` or sync on the runtime's `ThreadPoolExecutor`, and returns `InvocationResponse`."
+                "`_library_worker.invocation_request(WorkerRequest)`. With compatible v1/v2 runtimes, "
+                "the proxy also establishes and resets an invocation scope and runtime `ContextVar`. "
+                "The runtime decodes inputs using cached `protos`, coordinates "
+                "`http_v2` streaming or `SdkType` bindings (`python-extensions`), and executes async on "
+                "`uvloop` or sync on its `ThreadPoolExecutor`. The sync helper scopes each work item, "
+                "stamps TLS, and clears TLS and resets `ContextVar`s on exit. Older and custom runtimes "
+                "without the capability retain the legacy path."
             ),
             "bypassedNote": "Runtime discovery and `protos` injection do NOT run per-invocation — cached from Phase 1/2.",
             "activeNodes": ["n313-proto", "n313-grpc", "n313-router", "n313-rtv2", "n313-ext", "n313-lib"],
@@ -460,9 +464,9 @@ def get_py313_phases() -> list[dict[str, Any]]:
             ],
             "steps": [
                 {"from": "host", "to": "proxy", "message": "InvocationRequest(invocation_id, function_id)", "payload": "Dispatched onto ContextEnabledTask", "activeNodes": ["n313-proto", "n313-grpc", "n313-router"], "activeEdges": ["p313-v1", "p313-v2"]},
-                {"from": "proxy", "to": "rt", "message": "await _library_worker.invocation_request(WorkerRequest)", "payload": "Stamps global/task invocation_id before call", "activeNodes": ["n313-router", "n313-rtv2"], "activeEdges": ["p313-v3"]},
-                {"from": "rt", "to": "app", "message": "from_incoming_proto -> http_v2/SdkType -> run handler", "payload": "invocation_id_cv set on contextvar + threadpool thread", "activeNodes": ["n313-rtv2", "n313-ext", "n313-lib"], "activeEdges": ["p313-v4", "p313-v5"]},
-                {"from": "app", "to": "host", "message": "to_outgoing_proto -> InvocationResponse -> _grpc_resp_queue", "isReturn": True, "payload": "StreamingMessage sent over grpcio", "activeNodes": ["n313-lib", "n313-rtv2", "n313-router", "n313-grpc", "n313-proto"], "activeEdges": ["p313-v5", "p313-v3", "p313-v2", "p313-v1"]},
+                {"from": "proxy", "to": "rt", "message": "await _library_worker.invocation_request(WorkerRequest)", "payload": "Task ID; capable runtimes use a live scope + runtime ContextVar", "activeNodes": ["n313-router", "n313-rtv2"], "activeEdges": ["p313-v3"]},
+                {"from": "rt", "to": "app", "message": "from_incoming_proto -> http_v2/SdkType -> run handler", "payload": "Capable sync path scopes, stamps TLS, and resets/clears per work item", "activeNodes": ["n313-rtv2", "n313-ext", "n313-lib"], "activeEdges": ["p313-v4", "p313-v5"]},
+                {"from": "app", "to": "host", "message": "to_outgoing_proto -> InvocationResponse -> _grpc_resp_queue", "isReturn": True, "payload": "Capable runtime scope ends/resets; StreamingMessage sent over grpcio", "activeNodes": ["n313-lib", "n313-rtv2", "n313-router", "n313-grpc", "n313-proto"], "activeEdges": ["p313-v5", "p313-v3", "p313-v2", "p313-v1"]},
             ],
         },
         # 6. Worker Status
@@ -499,34 +503,48 @@ def get_py313_phases() -> list[dict[str, Any]]:
         # 7. Worker Logs
         {
             "id": "worker_logs",
-            "title": "7. Worker Logs Flow (4-Tier Invocation-ID Correlation → Host)",
-            "proto": "LogRecord → 4-Tier ID Resolver → StreamingMessage(RpcLog) → Host",
+            "title": "7. Worker Logs Flow (Invocation-ID Correlation → Host)",
+            "proto": "LogRecord → Invocation-ID Resolver → StreamingMessage(RpcLog) → Host",
             "scope": "Reverse Telemetry Stream (Worker / Runtime / Customer → Host)",
             "summary": (
-                "Because execution lives in a separate PyPI runtime package (or custom Agent Runtime), "
-                "`proxy_worker`'s `AsyncLoggingHandler` resolves `invocation_id` across **4 fallback tiers**: "
-                "1) global tracker (for custom runtimes without `cv`), 2) `ContextEnabledTask` attribute, "
-                "3) `_library_worker.invocation_id_cv` (`ContextVar`), and 4) `_thread_invocation_registry`—then "
-                "streams `RpcLog` frames back to the Host."
+                "With compatible v1/v2 runtimes, `proxy_worker`'s `AsyncLoggingHandler` first uses a "
+                "matching thread-only TLS marker or a stamp written by the current task, then task attribution, "
+                "then a live invocation scope whose ID agrees with the runtime `ContextVar` "
+                "if one is set. "
+                "A new task derives its attribution from its own live scope, including an explicitly "
+                "supplied context; an expired scope does not inherit the creator's ID. A task created "
+                "while its scope was live can retain that attribution after expiry. "
+                "An expired or inconsistent scope is not used; when no scope exists, the resolver may use "
+                "the runtime `ContextVar` directly. Older/custom runtimes without the capability retain "
+                "the legacy resolver, including a global-first path when no invocation-ID `ContextVar` exists. "
+                "For each customer-thread work item, enter a fresh context from the intended invocation before "
+                "stamping TLS; stamp and emit logs in that same context, and clear TLS in `finally`. Stamping "
+                "before switching into a stale copied context can misattribute logs; unstamped reused work "
+                "can remain ambiguous or be misattributed. When relying on explicit TLS in an asyncio task, "
+                "stamp and clear it inside that task; another task can overwrite a callback or thread stamp. "
+                "Explicitly stamped background threads or "
+                "tasks can emit IDs after scope expiry, but Host handling of late logs is not guaranteed. "
+                "Supporting both programming models requires compatible v1/v2 runtime releases and corresponding "
+                "worker pins. The handler streams `RpcLog` frames back to the Host."
             ),
             "bypassedNote": "Flows RIGHT → LEFT from User App / Runtime loggers through proxy_worker's AsyncLoggingHandler to the Host.",
             "activeNodes": ["n313-lib", "n313-rtv2", "n313-router", "n313-grpc", "n313-proto"],
             "topologyEdges": [
-                {"id": "p313-lg1", "source": "n313-lib", "target": "n313-rtv2", "kind": "exec-dispatch", "label": "1. user logging.info() (cv / TLS set)"},
-                {"id": "p313-lg2", "source": "n313-rtv2", "target": "n313-router", "kind": "pyo3-control", "label": "2. root AsyncLoggingHandler + 4-tier ID"},
+                {"id": "p313-lg1", "source": "n313-lib", "target": "n313-rtv2", "kind": "exec-dispatch", "label": "1. user logging.info() (task / TLS / ContextVar)"},
+                {"id": "p313-lg2", "source": "n313-rtv2", "target": "n313-router", "kind": "pyo3-control", "label": "2. root AsyncLoggingHandler + ID resolver"},
                 {"id": "p313-lg3", "source": "n313-router", "target": "n313-grpc", "kind": "thread-queue", "label": "3. protos.RpcLog -> _grpc_resp_queue"},
                 {"id": "p313-lg4", "source": "n313-grpc", "target": "n313-proto", "kind": "grpc-wire", "label": "4. StreamingMessage(rpc_log) → Host"},
             ],
             "actors": [
                 {"id": "app", "label": "User Code / Thread"},
-                {"id": "rt", "label": "Runtime (invocation_id_cv)"},
+                {"id": "rt", "label": "Runtime (scoped ContextVars / TLS)"},
                 {"id": "proxy", "label": "Proxy AsyncLoggingHandler"},
                 {"id": "host", "label": "Host (AppInsights / Kusto)"},
             ],
             "steps": [
-                {"from": "app", "to": "proxy", "message": "logging.info(...) from async task, threadpool, or user thread", "payload": "Triggers root logger AsyncLoggingHandler in proxy_worker", "activeNodes": ["n313-lib", "n313-rtv2", "n313-router"], "activeEdges": ["p313-lg1", "p313-lg2"]},
-                {"from": "proxy", "to": "rt", "message": "get_current_invocation_id() 4-tier lookup", "payload": "Global -> ContextEnabledTask -> runtime.invocation_id_cv -> thread registry", "activeNodes": ["n313-router", "n313-rtv2"], "activeEdges": ["p313-lg2"]},
-                {"from": "proxy", "to": "host", "message": "Tag System vs User -> protos.RpcLog -> EventStream", "isReturn": True, "payload": "Correlated by invocation_id in Application Insights", "activeNodes": ["n313-router", "n313-grpc", "n313-proto"], "activeEdges": ["p313-lg3", "p313-lg4"]},
+                {"from": "app", "to": "proxy", "message": "logging.info(...) from async task, threadpool, or user thread", "payload": "Thread work: enter fresh context, stamp and log in it, then clear TLS", "activeNodes": ["n313-lib", "n313-rtv2", "n313-router"], "activeEdges": ["p313-lg1", "p313-lg2"]},
+                {"from": "proxy", "to": "rt", "message": "get_current_invocation_id() lookup", "payload": "Capable: tracked stamp -> task ID -> scope/CV; legacy resolver otherwise", "activeNodes": ["n313-router", "n313-rtv2"], "activeEdges": ["p313-lg2"]},
+                {"from": "proxy", "to": "host", "message": "Tag System vs User -> protos.RpcLog -> EventStream", "isReturn": True, "payload": "Worker emits RpcLog; Host handling of late logs is not guaranteed", "activeNodes": ["n313-router", "n313-grpc", "n313-proto"], "activeEdges": ["p313-lg3", "p313-lg4"]},
             ],
         },
     ]

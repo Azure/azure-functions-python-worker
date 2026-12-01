@@ -70,6 +70,18 @@ class ContextEnabledTask(asyncio.Task):
     def __init__(self, coro, loop, context=None, **kwargs):
         super().__init__(coro, loop=loop, context=context, **kwargs)
 
+        correlation = _get_runtime_log_correlation()
+        if correlation is not None:
+            scope_cv = correlation._invocation_scope
+            scope = (context.get(scope_cv) if context is not None
+                     else scope_cv.get())
+            if scope is not None:
+                # The task's context can differ from its creator's context.
+                if scope.active:
+                    self.set_azure_invocation_id(scope.invocation_id)
+                # An expired scope must not inherit an unrelated creator's ID.
+                return
+
         current_task = asyncio.current_task(loop)
         if current_task is not None:
             invocation_id = getattr(
@@ -115,13 +127,31 @@ def get_global_current_invocation_id() -> Optional[str]:
         return _current_invocation_id
 
 
+def _get_runtime_log_correlation():
+    if not _library_worker or not _library_worker_has_cv:
+        return None
+    runtime_name = getattr(_library_worker, '__name__', None)
+    if not isinstance(runtime_name, str):
+        return None
+    runtime_context = sys.modules.get(f'{runtime_name}.bindings.context')
+    if getattr(runtime_context, '_LOG_CORRELATION_VERSION', None) == 1:
+        return runtime_context
+    return None
+
+
 def get_current_invocation_id() -> Optional[Any]:
-    global _library_worker, _library_worker_has_cv
-    # Check global current invocation first (most up-to-date)
-    if _library_worker and not _library_worker_has_cv:
+    correlation = _get_runtime_log_correlation()
+    if correlation is None and _library_worker and not _library_worker_has_cv:
         global_invocation_id = get_global_current_invocation_id()
         if global_invocation_id is not None:
             return global_invocation_id
+
+    if correlation is not None:
+        stamped_invocation_id, scope = correlation._get_invocation_correlation()
+        # An explicit stamp belongs to its context, not necessarily the
+        # creator of a task running in that context.
+        if stamped_invocation_id is not None:
+            return stamped_invocation_id
 
     # Check asyncio task context
     try:
@@ -139,14 +169,26 @@ def get_current_invocation_id() -> Optional[Any]:
         pass
 
     # Check contextvar from library worker
+    runtime_context_id = None
     if _library_worker and _library_worker_has_cv:
         try:
             cv = _library_worker.invocation_id_cv
-            val = cv.get()
-            if val is not None:
-                return val
+            runtime_context_id = cv.get()
         except (AttributeError, LookupError):
             pass
+
+    if correlation is not None:
+        if scope is None:
+            return runtime_context_id
+        if not scope.active:
+            return None
+        if (runtime_context_id is not None
+                and runtime_context_id != scope.invocation_id):
+            return None
+        return scope.invocation_id
+
+    if runtime_context_id is not None:
+        return runtime_context_id
 
     # Check the thread-local invocation ID registry
     current_thread_id = threading.get_ident()
@@ -684,7 +726,15 @@ class Dispatcher(metaclass=DispatcherMeta):
         current_thread_id = threading.get_ident()
         set_thread_invocation_id(current_thread_id, invocation_id)
 
+        correlation = _get_runtime_log_correlation()
+        scope = (correlation._begin_invocation_scope(invocation_id)
+                 if correlation is not None else None)
+        runtime_cv = (_library_worker.invocation_id_cv
+                      if correlation is not None else None)
+        token = None
         try:
+            if runtime_cv is not None:
+                token = runtime_cv.set(invocation_id)
             invocation_request = WorkerRequest(name="FunctionInvocationRequest",
                                                request=request)
             invocation_response = await (
@@ -698,3 +748,10 @@ class Dispatcher(metaclass=DispatcherMeta):
             # Clear thread registry on exception to prevent stale IDs
             clear_thread_invocation_id(current_thread_id)
             raise
+        finally:
+            try:
+                if token is not None:
+                    runtime_cv.reset(token)
+            finally:
+                if scope is not None:
+                    correlation._end_invocation_scope(scope)

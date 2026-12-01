@@ -935,14 +935,18 @@ def build_graph(sibling_root: Path | None = None) -> dict[str, Any]:
             "summary": (
                 "Python 3.13 split the worker into two independently versioned layers. "
                 "`workers/proxy_worker` is a thin, stable transport shell owning `grpcio`, "
-                "`DependencyManager`, logging switch, and 4-tier `invocation_id` tracking. "
+                "`DependencyManager`, logging switch, and `invocation_id` tracking. "
                 "It delegates execution across a 5-verb `WorkerRequest` seam (injecting `protos` at init) "
-                "to `runtimes/v2`, `runtimes/v1`, or a custom `python-extensions` Agent Runtime."
+                "to `runtimes/v2`, `runtimes/v1`, or a custom `python-extensions` Agent Runtime. "
+                "Compatible proxy and v1/v2 runtime versions coordinate task attribution, per-write TLS "
+                "markers, and scoped `ContextVar`s; older and custom runtimes without the capability retain "
+                "legacy resolution."
             ),
             "tradeoffs": [
                 {"kind": "strength", "text": "Decoupled cadence: `azure-functions-runtime` updates ship via PyPI without waiting for Host worker deployments."},
                 {"kind": "strength", "text": "Injected `protos` decouples runtime code from specific protobuf wheel builds; unlocks pluggable Agent Runtimes."},
                 {"kind": "pain", "text": "`proxy_worker` still links CPython `grpcio` + `protobuf` wheels (delaying day-1 support for new Python releases) and contends on the GIL."},
+                {"kind": "pain", "text": "Marker-aware correlation across both programming models requires compatible v1/v2 runtime releases and corresponding worker pins; runtimes without the capability keep legacy limitations."},
             ],
             "erasDiff": {
                 "transport": "Python proxy_worker (grpcio + worker protobuf + uvloop)",
@@ -996,7 +1000,13 @@ def build_graph(sibling_root: Path | None = None) -> dict[str, Any]:
                     "file": "workers/proxy_worker/dispatcher.py",
                     "line": sym_line(proxy_disp, "__poll_grpc", 279),
                     "details": [
-                        "4-tier `invocation_id` tracking: global -> `ContextEnabledTask` -> `invocation_id_cv` -> thread-local.",
+                        "With capable v1/v2 runtimes, a matching thread-only TLS marker or a stamp written by the current task precedes task attribution; otherwise a live, consistent scope can supply the ID. Without a scope, the resolver may use the runtime ContextVar directly.",
+                        "A new task uses the live invocation scope in its own context, including an explicit context; an expired scope does not inherit the creator's task ID. A task created while its scope was live can retain attribution after expiry.",
+                        "Older/custom runtimes without the capability retain the legacy resolver, including global-first lookup when the runtime has no invocation-ID ContextVar.",
+                        "For each customer work item, enter a fresh context from the intended invocation before stamping TLS; stamp and emit logs in that same context, and clear TLS in finally.",
+                        "Stamping before switching into a stale copied context can misattribute logs; unstamped reused work can also remain ambiguous or be misattributed.",
+                        "When relying on explicit TLS in an asyncio task, stamp and clear it inside that task; another task can overwrite a callback or thread stamp.",
+                        "Explicitly stamped background-thread logs can outlive invocation scope; Host handling of late logs is not guaranteed.",
                     ],
                 },
                 {
@@ -1010,6 +1020,7 @@ def build_graph(sibling_root: Path | None = None) -> dict[str, Any]:
                     "line": sym_line(proxy_disp, "_dispatch_grpc_request", 329),
                     "details": [
                         "Injects `properties={'protos': protos, 'host': host}` on Init & EnvironmentReload so runtimes stay protobuf-version agnostic.",
+                        "The proxy establishes and resets invocation scopes for capable runtimes; legacy lookup remains for older/custom runtimes without the capability.",
                     ],
                 },
                 {
@@ -1023,6 +1034,7 @@ def build_graph(sibling_root: Path | None = None) -> dict[str, Any]:
                     "line": sym_line(rt_v2_event, "worker_init_request", 58),
                     "details": [
                         "Selected when `function_app.py` (or configured script file) exists in app directory.",
+                        "Capability-aware versions record each TLS-write marker in TLS and a ContextVar; sync work items scope and clear correlation state.",
                     ],
                 },
                 {
@@ -1036,6 +1048,7 @@ def build_graph(sibling_root: Path | None = None) -> dict[str, Any]:
                     "line": sym_line(extracted["runtimes/v1/azure_functions_runtime_v1/handle_event.py"], "worker_init_request", 45),
                     "details": [
                         "Selected automatically when `function_app.py` is not present.",
+                        "Capability-aware versions record each TLS-write marker in TLS and a ContextVar; sync work items scope and clear correlation state.",
                     ],
                 },
                 {
@@ -1097,7 +1110,7 @@ def build_graph(sibling_root: Path | None = None) -> dict[str, Any]:
                 {
                     "id": "invoke",
                     "title": "Standard & HTTP-v2 Invocation",
-                    "summary": "Proxy stamps invocation_id and delegates `WorkerRequest` to runtime v2 (`python-library` + `python-extensions`).",
+                    "summary": "Proxy stamps the task and delegates `WorkerRequest` to runtime v2; compatible runtime versions also support scoped log correlation.",
                     "actors": [
                         {"id": "host", "label": "Host (FunctionRpc)"},
                         {"id": "router", "label": "proxy_worker"},
@@ -1106,9 +1119,9 @@ def build_graph(sibling_root: Path | None = None) -> dict[str, Any]:
                     ],
                     "steps": [
                         {"from": "host", "to": "router", "message": "InvocationRequest(invocation_id, function_id)", "activeNodes": ["n313-proto", "n313-grpc", "n313-router"], "activeEdges": ["e313-1", "e313-2"], "payload": "ContextEnabledTask stamps invocation_id"},
-                        {"from": "router", "to": "rt", "message": "await _library_worker.invocation_request(req)", "activeNodes": ["n313-router", "n313-rtv2"], "activeEdges": ["e313-3"], "payload": "Uses cached protos"},
-                        {"from": "rt", "to": "lib", "message": "Decode Datum / SdkType / WebApp + invoke user fn", "activeNodes": ["n313-rtv2", "n313-ext", "n313-lib"], "activeEdges": ["e313-6", "e313-7"], "payload": "Sync threadpool or async loop"},
-                        {"from": "lib", "to": "host", "message": "InvocationResponse -> _grpc_resp_queue", "isReturn": True, "activeNodes": ["n313-lib", "n313-rtv2", "n313-router", "n313-grpc", "n313-proto"], "activeEdges": ["e313-7", "e313-3", "e313-2", "e313-1"], "payload": "StreamingMessage sent over grpcio"},
+                        {"from": "router", "to": "rt", "message": "await _library_worker.invocation_request(req)", "activeNodes": ["n313-router", "n313-rtv2"], "activeEdges": ["e313-3"], "payload": "Cached protos; capable runtime scope + ContextVar"},
+                        {"from": "rt", "to": "lib", "message": "Decode Datum / SdkType / WebApp + invoke user fn", "activeNodes": ["n313-rtv2", "n313-ext", "n313-lib"], "activeEdges": ["e313-6", "e313-7"], "payload": "Capable sync work item scopes and clears TLS; async on loop"},
+                        {"from": "lib", "to": "host", "message": "InvocationResponse -> _grpc_resp_queue", "isReturn": True, "activeNodes": ["n313-lib", "n313-rtv2", "n313-router", "n313-grpc", "n313-proto"], "activeEdges": ["e313-7", "e313-3", "e313-2", "e313-1"], "payload": "Capable runtime scope ends/resets; StreamingMessage sent over grpcio"},
                     ],
                 },
             ],

@@ -1,9 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 import json
-import sys
 import time
-import unittest
 
 from tests.utils import testutils
 
@@ -67,7 +65,6 @@ class TestServiceBusFunctionsSteinGeneric(TestServiceBusFunctions):
             'servicebus_functions_stein' / 'generic'
 
 
-@unittest.skipIf(sys.version_info.minor >= 13, "Skip to figure out uamqp.")
 class TestServiceBusSDKFunctions(testutils.WebHostTestCase):
 
     @classmethod

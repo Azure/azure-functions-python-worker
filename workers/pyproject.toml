@@ -95,7 +95,7 @@ test-deferred-bindings = [
     "azurefunctions-extensions-bindings-blob==1.1.2",
     "azurefunctions-extensions-bindings-cosmosdb==1.0.0",
     "azurefunctions-extensions-bindings-servicebus==1.0.0b3",
-    "azurefunctions-extensions-bindings-eventhub==1.0.0b1; python_version < '3.14'"
+    "azurefunctions-extensions-bindings-eventhub==1.0.0b2"
 ]
 
 [build-system]

@@ -4,8 +4,6 @@ import json
 import time
 
 from tests.utils import testutils
-from unittest import skipIf
-import sys
 
 
 class TestEventHubFunctions(testutils.WebHostTestCase):
@@ -172,7 +170,6 @@ class TestEventHubRetryStein(testutils.WebHostTestCase):
         self.assertEqual(result['all_attempts'], [0, 1, 2])
 
 
-@skipIf(sys.version_info.minor >= 14, "Skip to figure out uamqp.")
 class TestEventHubFunctionsSDK(TestEventHubFunctions):
 
     @classmethod

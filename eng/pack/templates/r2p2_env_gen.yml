@@ -48,7 +48,7 @@ steps:
 - task: PipAuthenticate@1
   displayName: 'Authenticate pip to CFS'
   inputs:
-    artifactFeeds: 'public/upstream-public'
+    artifactFeeds: 'public/PythonWorker_PublicPackages'
     onlyAddExtraIndex: false
 - task: UsePythonVersion@0
   inputs:

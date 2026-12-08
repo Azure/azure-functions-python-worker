@@ -538,7 +538,7 @@ jobs:
       architecture: 'x64'
   - task: PipAuthenticate@1
     inputs:
-      artifactFeeds: 'public/upstream-public'
+      artifactFeeds: 'public/PythonWorker_PublicPackages'
       onlyAddExtraIndex: false
   - bash: python -m pip install 'setuptools>=62,<82.0' wheel
     displayName: 'Install offline wheel regression prerequisites'

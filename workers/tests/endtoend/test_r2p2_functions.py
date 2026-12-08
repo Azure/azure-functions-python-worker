@@ -2,6 +2,7 @@
 # Licensed under the MIT License.
 
 import sys
+from http.cookies import SimpleCookie
 from unittest import skipUnless
 from urllib.parse import parse_qs, urlparse
 
@@ -13,6 +14,23 @@ R2P2_NATIVE_MARKER = (
     'NATIVE-INVOKE-PATH active (prost in Rust, no Python protobuf on '
     'the invocation hot path)'
 )
+
+
+def _assert_native_path(test_case, runtime):
+    # The marker is emitted once per worker. It may already have been written
+    # before the HTTP response arrives, so search this host's entire log.
+    output = test_case.host_stdout
+    position = output.tell() if output is not None else None
+    try:
+        if output is not None:
+            output.seek(0)
+        test_case.assertTrue(
+            test_case.wait_for_host_log(R2P2_NATIVE_MARKER),
+            f'The {runtime} invocation did not use the R2P2 native path.',
+        )
+    finally:
+        if output is not None:
+            output.seek(position)
 
 
 def _assert_http_round_trip(test_case, response, *, runtime, status_code):
@@ -38,7 +56,7 @@ def _assert_http_round_trip(test_case, response, *, runtime, status_code):
     )
 
     cookie_headers = response.raw.headers.getlist('Set-Cookie')
-    test_case.assertEqual(len(cookie_headers), 2)
+    test_case.assertEqual(len(cookie_headers), 4)
     normalized = [header.lower() for header in cookie_headers]
     prefix = runtime.split('-')[0]
     test_case.assertTrue(any(
@@ -53,6 +71,41 @@ def _assert_http_round_trip(test_case, response, *, runtime, status_code):
         and 'samesite=lax' in header
         for header in normalized
     ))
+
+    cookies = {}
+    for header in cookie_headers:
+        parsed = SimpleCookie()
+        parsed.load(header)
+        test_case.assertEqual(len(parsed), 1, header)
+        name, cookie = next(iter(parsed.items()))
+        test_case.assertNotIn(name, cookies)
+        cookies[name] = cookie
+        if name == '__Host-test':
+            attributes = {
+                part.split('=', 1)[0].strip().lower()
+                for part in header.split(';')[1:]
+            }
+            test_case.assertNotIn('domain', attributes, header)
+
+    test_case.assertEqual(set(cookies), {
+        f'r2p2_{prefix}_session', f'r2p2_{prefix}_theme',
+        '__Host-test', 'domain-test',
+    })
+    host_cookie = cookies['__Host-test']
+    test_case.assertEqual(host_cookie.value, 'value')
+    test_case.assertEqual(host_cookie['domain'], '')
+    test_case.assertEqual(host_cookie['path'], '/')
+    test_case.assertTrue(host_cookie['secure'])
+    test_case.assertTrue(host_cookie['httponly'])
+    test_case.assertEqual(host_cookie['samesite'].lower(), 'lax')
+
+    domain_cookie = cookies['domain-test']
+    test_case.assertEqual(domain_cookie.value, 'domain-value')
+    test_case.assertEqual(domain_cookie['domain'], 'example.com')
+    test_case.assertEqual(domain_cookie['path'], '/')
+    test_case.assertTrue(domain_cookie['secure'])
+    test_case.assertTrue(domain_cookie['httponly'])
+    test_case.assertEqual(domain_cookie['samesite'].lower(), 'strict')
 
 
 @skipUnless(sys.version_info[:2] >= (3, 15),
@@ -89,10 +142,7 @@ class TestR2P2V1RuntimeIntegration(testutils.WebHostTestCase):
 
         _assert_http_round_trip(
             self, response, runtime='v1-async', status_code=202)
-        self.assertTrue(
-            self.wait_for_host_log(R2P2_NATIVE_MARKER),
-            'The v1 invocation did not use the R2P2 native path.',
-        )
+        _assert_native_path(self, 'v1')
 
 
 @skipUnless(sys.version_info[:2] >= (3, 15),
@@ -126,7 +176,4 @@ class TestR2P2V2RuntimeIntegration(testutils.WebHostTestCase):
         self.assertEqual(async_response.text, 'v2-async')
         self.assertEqual(
             async_response.headers['x-r2p2-runtime'], 'v2-async')
-        self.assertTrue(
-            self.wait_for_host_log(R2P2_NATIVE_MARKER),
-            'The v2 invocation did not use the R2P2 native path.',
-        )
+        _assert_native_path(self, 'v2')

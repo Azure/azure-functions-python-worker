@@ -90,13 +90,88 @@ class TestDatumDef(unittest.TestCase):
 
     def test_host_only_cookie_omits_domain(self):
         cookie = SimpleCookie()
-        cookie.load('__Host-test=value; Path=/; Secure; HttpOnly; SameSite=Lax')
+        cookie.load(
+            '__Host-test=value; Path=/; Secure; HttpOnly; SameSite=Lax')
 
         rpc_cookie = parse_to_rpc_http_cookie_list([cookie], protos)[0]
 
+        self.assertEqual(rpc_cookie.name, '__Host-test')
+        self.assertEqual(rpc_cookie.value, 'value')
         self.assertFalse(rpc_cookie.HasField('domain'))
         self.assertEqual(rpc_cookie.path.value, '/')
         self.assertTrue(rpc_cookie.secure.value)
+        self.assertTrue(rpc_cookie.http_only.value)
+        self.assertEqual(rpc_cookie.same_site,
+                         protos.RpcHttpCookie.SameSite.Lax)
+
+        restored = protos.RpcHttpCookie.FromString(
+            rpc_cookie.SerializeToString())
+        self.assertEqual(restored, rpc_cookie)
+        self.assertFalse(restored.HasField('domain'))
+
+    def test_cookie_domain_variants(self):
+        cases = (
+            ('', None),
+            ('; Domain=', None),
+            ('; Domain=""', None),
+            ('; Domain=example.com', 'example.com'),
+            ('; Domain=.example.com', '.example.com'),
+            ('; Domain=localhost', 'localhost'),
+            ('; Domain=0', '0'),
+        )
+        for attribute, domain in cases:
+            with self.subTest(attribute=attribute):
+                cookie = SimpleCookie('session=value' + attribute)
+                rpc_cookies = parse_to_rpc_http_cookie_list([cookie], protos)
+                self.assertEqual(len(rpc_cookies), 1)
+                rpc_cookie = protos.RpcHttpCookie.FromString(
+                    rpc_cookies[0].SerializeToString())
+                self.assertEqual(rpc_cookie.name, 'session')
+                self.assertEqual(rpc_cookie.value, 'value')
+                self.assertEqual(rpc_cookie.HasField('domain'),
+                                 domain is not None)
+                if domain is not None:
+                    self.assertEqual(rpc_cookie.domain.value, domain)
+
+    def test_mixed_cookie_domains_preserve_same_name(self):
+        host_only = SimpleCookie('session=host; Path=/')
+        domain_cookie = SimpleCookie(
+            'session=domain; Domain=example.com; Path=/')
+        for cookies in ([host_only, domain_cookie],
+                [domain_cookie, host_only]):
+            with self.subTest(first_value=cookies[0]['session'].value):
+                rpc_cookies = parse_to_rpc_http_cookie_list(cookies, protos)
+                self.assertEqual(len(rpc_cookies), 2)
+                for source, rpc_cookie in zip(cookies, rpc_cookies):
+                    self.assertEqual(rpc_cookie.name, 'session')
+                    self.assertEqual(rpc_cookie.value, source['session'].value)
+                    self.assertEqual(rpc_cookie.path.value, '/')
+                    self.assertEqual(rpc_cookie.HasField('domain'),
+                                     source is domain_cookie)
+                    if source is domain_cookie:
+                        self.assertEqual(
+                            rpc_cookie.domain.value, 'example.com')
+
+    def test_host_only_deletion_cookie_preserves_fields(self):
+        for attribute in ('', '; Domain=', '; Domain=""'):
+            with self.subTest(attribute=attribute):
+                cookie = SimpleCookie(
+                    'session=; Path=/; Secure; HttpOnly; SameSite=Lax; '
+                    'Max-Age=0' + attribute)
+                rpc_cookies = parse_to_rpc_http_cookie_list([cookie], protos)
+                self.assertEqual(len(rpc_cookies), 1)
+                rpc_cookie = protos.RpcHttpCookie.FromString(
+                    rpc_cookies[0].SerializeToString())
+                self.assertEqual(rpc_cookie.name, 'session')
+                self.assertEqual(rpc_cookie.value, '')
+                self.assertFalse(rpc_cookie.HasField('domain'))
+                self.assertEqual(rpc_cookie.path.value, '/')
+                self.assertTrue(rpc_cookie.secure.value)
+                self.assertTrue(rpc_cookie.http_only.value)
+                self.assertEqual(rpc_cookie.same_site,
+                                 protos.RpcHttpCookie.SameSite.Lax)
+                self.assertTrue(rpc_cookie.HasField('max_age'))
+                self.assertEqual(rpc_cookie.max_age.value, 0)
 
     def test_parse_to_rpc_http_cookie_list_valid(self):
         headers = [

@@ -72,9 +72,7 @@ class ContextEnabledTask(asyncio.Task):
 
         correlation = _get_runtime_log_correlation()
         if correlation is not None:
-            scope_cv = correlation._invocation_scope
-            scope = (context.get(scope_cv) if context is not None
-                     else scope_cv.get())
+            scope = correlation.get_scope(context)
             if scope is not None:
                 # The task's context can differ from its creator's context.
                 if scope.active:
@@ -127,16 +125,25 @@ def get_global_current_invocation_id() -> Optional[str]:
         return _current_invocation_id
 
 
-def _get_runtime_log_correlation():
-    if not _library_worker or not _library_worker_has_cv:
-        return None
+def _get_legacy_runtime_context():
+    # Runtimes that predate get_log_correlation() expose only this module.
     runtime_name = getattr(_library_worker, '__name__', None)
     if not isinstance(runtime_name, str):
         return None
-    runtime_context = sys.modules.get(f'{runtime_name}.bindings.context')
-    if getattr(runtime_context, '_LOG_CORRELATION_VERSION', None) == 1:
-        return runtime_context
-    return None
+    return sys.modules.get(f'{runtime_name}.bindings.context')
+
+
+def _get_runtime_log_correlation():
+    getter = getattr(_library_worker, 'get_log_correlation', None)
+    if not callable(getter):
+        return None
+    try:
+        correlation = getter()
+    except Exception:
+        return None
+    if getattr(correlation, 'version', None) != 1:
+        return None
+    return correlation
 
 
 def get_current_invocation_id() -> Optional[Any]:
@@ -147,7 +154,7 @@ def get_current_invocation_id() -> Optional[Any]:
             return global_invocation_id
 
     if correlation is not None:
-        stamped_invocation_id, scope = correlation._get_invocation_correlation()
+        stamped_invocation_id, scope = correlation.get_invocation_correlation()
         # An explicit stamp belongs to its context, not necessarily the
         # creator of a task running in that context.
         if stamped_invocation_id is not None:
@@ -195,6 +202,13 @@ def get_current_invocation_id() -> Optional[Any]:
     thread_invocation_id = get_thread_invocation_id(current_thread_id)
     if thread_invocation_id is not None:
         return thread_invocation_id
+
+    # Older runtimes expose the documented TLS assignment without markers.
+    runtime_local = getattr(_get_legacy_runtime_context(),
+                            '_invocation_id_local', None)
+    runtime_invocation_id = getattr(runtime_local, 'invocation_id', None)
+    if runtime_invocation_id is not None:
+        return runtime_invocation_id
 
     return getattr(_invocation_id_local, 'invocation_id', None)
 
@@ -727,14 +741,9 @@ class Dispatcher(metaclass=DispatcherMeta):
         set_thread_invocation_id(current_thread_id, invocation_id)
 
         correlation = _get_runtime_log_correlation()
-        scope = (correlation._begin_invocation_scope(invocation_id)
-                 if correlation is not None else None)
-        runtime_cv = (_library_worker.invocation_id_cv
-                      if correlation is not None else None)
-        token = None
+        correlation_state = (correlation.begin_invocation(invocation_id)
+                             if correlation is not None else None)
         try:
-            if runtime_cv is not None:
-                token = runtime_cv.set(invocation_id)
             invocation_request = WorkerRequest(name="FunctionInvocationRequest",
                                                request=request)
             invocation_response = await (
@@ -749,9 +758,5 @@ class Dispatcher(metaclass=DispatcherMeta):
             clear_thread_invocation_id(current_thread_id)
             raise
         finally:
-            try:
-                if token is not None:
-                    runtime_cv.reset(token)
-            finally:
-                if scope is not None:
-                    correlation._end_invocation_scope(scope)
+            if correlation_state is not None:
+                correlation.end_invocation(correlation_state)

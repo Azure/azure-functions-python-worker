@@ -939,8 +939,8 @@ def build_graph(sibling_root: Path | None = None) -> dict[str, Any]:
                 "It delegates execution across a 5-verb `WorkerRequest` seam (injecting `protos` at init) "
                 "to `runtimes/v2`, `runtimes/v1`, or a custom `python-extensions` Agent Runtime. "
                 "Compatible proxy and v1/v2 runtime versions coordinate task attribution, per-write TLS "
-                "markers, and scoped `ContextVar`s; older and custom runtimes without the capability retain "
-                "legacy resolution."
+                "markers, and scoped `ContextVar`s; older and custom runtimes without the capability use "
+                "legacy resolution with an untracked runtime TLS fallback."
             ),
             "tradeoffs": [
                 {"kind": "strength", "text": "Decoupled cadence: `azure-functions-runtime` updates ship via PyPI without waiting for Host worker deployments."},
@@ -1002,7 +1002,7 @@ def build_graph(sibling_root: Path | None = None) -> dict[str, Any]:
                     "details": [
                         "With capable v1/v2 runtimes, a matching thread-only TLS marker or a stamp written by the current task precedes task attribution; otherwise a live, consistent scope can supply the ID. Without a scope, the resolver may use the runtime ContextVar directly.",
                         "A new task uses the live invocation scope in its own context, including an explicit context; an expired scope does not inherit the creator's task ID. A task created while its scope was live can retain attribution after expiry.",
-                        "Older/custom runtimes without the capability retain the legacy resolver, including global-first lookup when the runtime has no invocation-ID ContextVar.",
+                        "Without the capability, the legacy resolver checks untracked runtime TLS after the thread registry and before proxy TLS. Reused threads can retain stale IDs; runtimes without an invocation-ID ContextVar still check the global tracker first.",
                         "For each customer work item, enter a fresh context from the intended invocation before stamping TLS; stamp and emit logs in that same context, and clear TLS in finally.",
                         "Stamping before switching into a stale copied context can misattribute logs; unstamped reused work can also remain ambiguous or be misattributed.",
                         "When relying on explicit TLS in an asyncio task, stamp and clear it inside that task; another task can overwrite a callback or thread stamp.",

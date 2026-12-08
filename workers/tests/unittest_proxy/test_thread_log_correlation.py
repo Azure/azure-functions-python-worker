@@ -1039,17 +1039,44 @@ def test_dispatcher_exception_does_not_correlate_unrelated_logs(harness):
     assert _rpc_logs(harness) == [("after dispatcher exception", "")]
 
 
+def test_scoped_runtime_does_not_use_stale_tls_without_a_marker(harness):
+    context = _context(harness, "invocation-A")
+
+    def stamp_and_log():
+        context.thread_local_storage.invocation_id = context.invocation_id
+        harness.logger.info("A stamped")
+
+    def log_without_stamp():
+        try:
+            assert context.thread_local_storage.invocation_id == "invocation-A"
+            harness.logger.info("unrelated work")
+        finally:
+            context.thread_local_storage.invocation_id = None
+
+    async def scenario(loop):
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        await asyncio.to_thread(stamp_and_log)
+        await asyncio.to_thread(log_without_stamp)
+
+    _run_with_dispatcher_tasks(harness, scenario)
+    assert _rpc_logs(harness) == [
+        ("A stamped", "invocation-A"),
+        ("unrelated work", ""),
+    ]
+
+
 @pytest.mark.parametrize(
-    "has_cv, global_id, cv_id, registry_id, proxy_id, expected",
+    "has_cv, global_id, cv_id, registry_id, proxy_id, expected, expected_with_tls",
     [
-        (False, "global", None, "registry", "proxy", "global"),
-        (False, None, None, "registry", "proxy", "registry"),
-        (False, None, None, None, "proxy", "proxy"),
-        (False, None, None, None, None, ""),
-        (True, "global", "runtime-cv", "registry", "proxy", "runtime-cv"),
-        (True, "global", None, "registry", "proxy", "registry"),
-        (True, "global", None, None, "proxy", "proxy"),
-        (True, "global", None, None, None, ""),
+        (False, "global", None, "registry", "proxy", "global", "global"),
+        (False, None, None, "registry", "proxy", "registry", "registry"),
+        (False, None, None, None, "proxy", "proxy", "old-runtime-tls"),
+        (False, None, None, None, None, "", "old-runtime-tls"),
+        (True, "global", "runtime-cv", "registry", "proxy", "runtime-cv",
+         "runtime-cv"),
+        (True, "global", None, "registry", "proxy", "registry", "registry"),
+        (True, "global", None, None, "proxy", "proxy", "old-runtime-tls"),
+        (True, "global", None, None, None, "", "old-runtime-tls"),
     ],
     ids=["no-cv-global", "no-cv-registry", "no-cv-proxy", "no-cv-empty",
          "cv", "cv-registry", "cv-proxy", "cv-empty"])
@@ -1057,18 +1084,17 @@ def test_dispatcher_exception_does_not_correlate_unrelated_logs(harness):
                          ids=["custom", "old-context"])
 def test_unversioned_runtime_preserves_thread_fallback_order(
         harness, has_cv, global_id, cv_id, registry_id, proxy_id, expected,
-        with_old_context):
+        expected_with_tls, with_old_context):
     runtime_cv = contextvars.ContextVar("legacy_invocation_id", default=None)
     runtime = _unversioned_runtime(runtime_cv if has_cv else None)
-    old_context = None
+    runtime_tls = None
     if with_old_context:
         old_context = types.ModuleType(f"{runtime.__name__}.bindings.context")
-        old_context._invocation_id_local = threading.local()
+        runtime_tls = old_context._invocation_id_local = threading.local()
         harness.monkeypatch.setitem(sys.modules, old_context.__name__, old_context)
     harness.monkeypatch.setattr(dispatcher, "_library_worker", runtime)
     harness.monkeypatch.setattr(dispatcher, "_library_worker_has_cv", has_cv)
     dispatcher.set_current_invocation_id(global_id)
-    context = _context(harness, "runtime-tls")
 
     def customer_thread():
         token = runtime_cv.set(cv_id) if has_cv else None
@@ -1078,16 +1104,19 @@ def test_unversioned_runtime_preserves_thread_fallback_order(
                     threading.get_ident(), registry_id)
             if proxy_id is not None:
                 dispatcher._invocation_id_local.invocation_id = proxy_id
-            context.thread_local_storage.invocation_id = context.invocation_id
-            if old_context is not None:
-                old_context._invocation_id_local.invocation_id = "old-runtime-tls"
+            if runtime_tls is not None:
+                runtime_tls.invocation_id = "old-runtime-tls"
             harness.logger.info("unversioned thread")
         finally:
             dispatcher.clear_thread_invocation_id(threading.get_ident())
+            if runtime_tls is not None:
+                runtime_tls.invocation_id = None
             if token is not None:
                 runtime_cv.reset(token)
 
-    _run_threads(customer_thread)
+    harness.loop.run_until_complete(asyncio.to_thread(customer_thread))
+    if with_old_context:
+        expected = expected_with_tls
     assert _rpc_logs(harness) == [("unversioned thread", expected)]
 
 
@@ -1114,6 +1143,29 @@ def test_unversioned_runtime_preserves_task_fallback_order(
 
     _run_with_dispatcher_tasks(harness, scenario)
     assert _rpc_logs(harness) == [("unversioned task", expected)]
+
+
+@pytest.mark.parametrize("getter", [
+    pytest.param(lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+                 id="raises"),
+    pytest.param(lambda: types.SimpleNamespace(version=2), id="unknown-version"),
+    pytest.param("not-callable", id="not-callable"),
+])
+def test_unusable_correlation_getter_uses_legacy_resolver(harness, getter):
+    runtime = _unversioned_runtime()
+    runtime.get_log_correlation = getter
+    harness.monkeypatch.setattr(dispatcher, "_library_worker", runtime)
+    harness.monkeypatch.setattr(dispatcher, "_library_worker_has_cv", False)
+
+    def customer_thread():
+        dispatcher.set_thread_invocation_id(threading.get_ident(), "registry")
+        try:
+            harness.logger.info("legacy thread")
+        finally:
+            dispatcher.clear_thread_invocation_id(threading.get_ident())
+
+    _run_threads(customer_thread)
+    assert _rpc_logs(harness) == [("legacy thread", "registry")]
 
 
 @pytest.mark.parametrize("library_name", [None, "unknown_legacy_runtime"])

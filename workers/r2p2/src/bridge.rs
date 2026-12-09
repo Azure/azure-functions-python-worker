@@ -54,7 +54,13 @@ impl LogSink {
     }
 }
 
-/// Add the bridge directory to `sys.path` and call `bridge.configure(...)`,
+fn set_python_argv(py: Python<'_>, argv: &[String]) -> PyResult<()> {
+    py.import("sys")?.setattr("argv", argv)?;
+    Ok(())
+}
+
+/// Forward the worker command line to `sys.argv`, add the bridge directory to
+/// `sys.path` and call `bridge.configure(...)`,
 /// handing Python a `LogSink` (backed by `tx`) plus the worker `request_id` and
 /// `worker_id` so it can stamp and route `RpcLog` messages onto the outbound
 /// stream and log them with the same identifiers as the classic proxy worker.
@@ -68,6 +74,10 @@ pub fn configure(
     tx: UnboundedSender<Bytes>,
 ) -> Result<()> {
     Python::attach(|py| -> Result<()> {
+        // Embedded CPython does not inherit the executable's command line.
+        // Extensions such as Service Bus parse the Host's gRPC connection
+        // arguments from sys.argv when constructing their settlement client.
+        set_python_argv(py, &std::env::args().collect::<Vec<_>>())?;
         let sys = py.import("sys")?;
         let path = sys
             .getattr("path")?
@@ -572,6 +582,48 @@ def shutdown():
     }
 
     #[test]
+    fn python_argv_preserves_extension_grpc_arguments() {
+        let _lock = crate::TEST_PYTHON_IMPORT_LOCK.lock().unwrap();
+        Python::attach(|py| {
+            let sys = py.import("sys").unwrap();
+            let original = sys.getattr("argv").unwrap();
+            let argv: Vec<String> = [
+                "r2p2",
+                "--host",
+                "127.0.0.1",
+                "--port=5001",
+                "--functions-grpc-max-message-length",
+                "-1",
+                "--functions-worker-id",
+                "worker-1",
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+            set_python_argv(py, &argv).unwrap();
+            let result = py.run(
+                cr#"
+import argparse, sys
+parser = argparse.ArgumentParser(add_help=False)
+parser.add_argument('--host', required=True)
+parser.add_argument('--port', required=True)
+parser.add_argument('--functions-grpc-max-message-length', type=int, required=True)
+args, unknown = parser.parse_known_args()
+assert sys.argv[0] == 'r2p2'
+assert args.host == '127.0.0.1'
+assert args.port == '5001'
+assert args.functions_grpc_max_message_length == -1
+assert unknown == ['--functions-worker-id', 'worker-1']
+"#,
+                None,
+                None,
+            );
+            sys.setattr("argv", original).unwrap();
+            result.unwrap();
+        });
+    }
+
+    #[test]
     fn python_bridge_contract_routes_control_and_native_messages() {
         let _lock = crate::TEST_PYTHON_IMPORT_LOCK.lock().unwrap();
         install_test_bridge();
@@ -588,6 +640,16 @@ def shutdown():
         )
         .unwrap();
         assert_eq!(rx.try_recv().unwrap(), Bytes::from_static(b"configured"));
+        Python::attach(|py| {
+            let argv: Vec<String> = py
+                .import("sys")
+                .unwrap()
+                .getattr("argv")
+                .unwrap()
+                .extract()
+                .unwrap();
+            assert_eq!(argv, std::env::args().collect::<Vec<_>>());
+        });
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         configure(

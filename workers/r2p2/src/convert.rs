@@ -185,7 +185,7 @@ fn http_cookies_from_list(list_obj: &Bound<'_, PyAny>) -> Result<Vec<RpcHttpCook
         let c = item?;
         let name: String = c.get_item("name")?.extract()?;
         let value: String = c.get_item("value")?.extract()?;
-        let domain: String = c.get_item("domain")?.extract()?;
+        let domain: Option<String> = c.get_item("domain")?.extract()?;
         let path: String = c.get_item("path")?.extract()?;
         let secure: bool = c.get_item("secure")?.extract()?;
         let http_only: bool = c.get_item("http_only")?.extract()?;
@@ -218,7 +218,7 @@ fn http_cookies_from_list(list_obj: &Bound<'_, PyAny>) -> Result<Vec<RpcHttpCook
         cookies.push(RpcHttpCookie {
             name,
             value,
-            domain: Some(NullableString {
+            domain: domain.map(|domain| NullableString {
                 string: Some(nullable_string::String::Value(domain)),
             }),
             path: Some(NullableString {
@@ -483,6 +483,72 @@ mod tests {
 
             assert!(http.cookies[0].expires.is_none());
             assert!(http.cookies[0].max_age.is_none());
+        });
+    }
+
+    #[test]
+    fn http_output_preserves_cookie_domain_presence_on_wire() {
+        use prost::Message;
+
+        Python::attach(|py| {
+            let domains = [None, Some("example.com"), Some(".example.com"), Some("0")];
+            let cookies: Vec<_> = domains
+                .iter()
+                .map(|domain| {
+                    let cookie = PyDict::new(py);
+                    cookie.set_item("name", "session").unwrap();
+                    cookie.set_item("value", "").unwrap();
+                    cookie.set_item("domain", *domain).unwrap();
+                    cookie.set_item("path", "/").unwrap();
+                    cookie.set_item("secure", true).unwrap();
+                    cookie.set_item("http_only", true).unwrap();
+                    cookie.set_item("same_site", 1).unwrap();
+                    cookie.set_item("expires", py.None()).unwrap();
+                    cookie.set_item("max_age", 0.0).unwrap();
+                    cookie
+                })
+                .collect();
+            let d = PyDict::new(py);
+            d.set_item("status_code", "200").unwrap();
+            d.set_item("headers", PyDict::new(py)).unwrap();
+            d.set_item("body", py.None()).unwrap();
+            d.set_item("cookies", cookies).unwrap();
+
+            let tup = datum_tuple(py, "http", d.into_any());
+            let out = tuple_to_typed_data(py, &tup).unwrap();
+            let restored = TypedData::decode(out.encode_to_vec().as_slice()).unwrap();
+            let Some(typed_data::Data::Http(http)) = restored.data else {
+                panic!("expected Http variant");
+            };
+
+            assert_eq!(http.cookies.len(), domains.len());
+            for (cookie, domain) in http.cookies.iter().zip(domains) {
+                assert_eq!(
+                    cookie.domain.as_ref().and_then(|d| d.string.as_ref()),
+                    domain
+                        .map(|d| nullable_string::String::Value(d.into()))
+                        .as_ref()
+                );
+                assert_eq!(cookie.name, "session");
+                assert_eq!(cookie.value, "");
+                assert_eq!(
+                    cookie.path.as_ref().unwrap().string,
+                    Some(nullable_string::String::Value("/".into()))
+                );
+                assert_eq!(
+                    cookie.secure.as_ref().unwrap().bool,
+                    Some(nullable_bool::Bool::Value(true))
+                );
+                assert_eq!(
+                    cookie.http_only.as_ref().unwrap().bool,
+                    Some(nullable_bool::Bool::Value(true))
+                );
+                assert_eq!(cookie.same_site, 1);
+                assert_eq!(
+                    cookie.max_age.as_ref().unwrap().double,
+                    Some(nullable_double::Double::Value(0.0))
+                );
+            }
         });
     }
 

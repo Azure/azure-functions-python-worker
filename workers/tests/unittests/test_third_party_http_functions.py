@@ -7,6 +7,7 @@ import re
 import typing
 import base64
 
+from http.cookies import SimpleCookie
 from unittest.mock import patch
 
 from tests.utils import testutils
@@ -169,6 +170,52 @@ class TestAsgiHttpFunctions(
     def get_script_dir(cls):
         return UNIT_TESTS_ROOT / 'third_party_http_functions' / 'stein' / \
             'asgi_function'
+
+    def test_host_only_cookie_and_deletion_preserve_domain_absence(self):
+        for delete in (False, True):
+            with self.subTest(delete=delete):
+                response = self.webhost.request(
+                    'GET', 'cookies', params={'delete': str(delete).lower()},
+                    no_prefix=True,
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.text, 'OK-cookies')
+                cookie_headers = response.raw.headers.getlist('Set-Cookie')
+                self.assertEqual(len(cookie_headers), 2)
+                cookies = {}
+                for header in cookie_headers:
+                    parsed = SimpleCookie()
+                    parsed.load(header)
+                    self.assertEqual(len(parsed), 1, header)
+                    name, cookie = next(iter(parsed.items()))
+                    self.assertNotIn(name, cookies)
+                    cookies[name] = cookie
+                    if name == '__Host-test':
+                        attributes = {
+                            part.split('=', 1)[0].strip().lower()
+                            for part in header.split(';')[1:]
+                        }
+                        self.assertNotIn('domain', attributes, header)
+
+                self.assertEqual(set(cookies), {'__Host-test', 'domain-test'})
+                host_cookie = cookies['__Host-test']
+                self.assertEqual(host_cookie.value, '' if delete else 'value')
+                self.assertEqual(host_cookie['domain'], '')
+                self.assertEqual(host_cookie['path'], '/')
+                self.assertTrue(host_cookie['secure'])
+                self.assertTrue(host_cookie['httponly'])
+                self.assertEqual(host_cookie['samesite'].lower(), 'lax')
+                if delete:
+                    self.assertEqual(host_cookie['max-age'], '0')
+                    self.assertTrue(host_cookie['expires'])
+
+                domain_cookie = cookies['domain-test']
+                self.assertEqual(domain_cookie.value, 'domain-value')
+                self.assertEqual(domain_cookie['domain'], 'example.com')
+                self.assertEqual(domain_cookie['path'], '/')
+                self.assertTrue(domain_cookie['secure'])
+                self.assertTrue(domain_cookie['httponly'])
+                self.assertEqual(domain_cookie['samesite'].lower(), 'strict')
 
     def test_hijack_current_event_loop(self):
         r = self.webhost.request('GET', 'hijack_current_event_loop',

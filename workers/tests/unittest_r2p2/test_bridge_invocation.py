@@ -337,6 +337,48 @@ def test_flatten_cookies_maps_same_site_times_and_invalid_values():
     assert bridge._flatten_cookies(None) == []
 
 
+@pytest.mark.parametrize(('attribute', 'domain'), [
+    ('', None),
+    ('; Domain=', None),
+    ('; Domain=""', None),
+    ('; Domain=example.com', 'example.com'),
+    ('; Domain=.example.com', '.example.com'),
+    ('; Domain=localhost', 'localhost'),
+    ('; Domain=0', '0'),
+], ids=['absent', 'empty', 'quoted-empty', 'explicit', 'dotted',
+        'localhost', 'zero'])
+def test_native_http_cookie_domain_presence(attribute, domain):
+    cookies = [
+        SimpleCookie('__Host-test=value; Path=/; Secure; HttpOnly; '
+                     'SameSite=Lax'),
+        SimpleCookie('session=value; Path=/; Secure; HttpOnly; '
+                     'SameSite=Lax' + attribute),
+        SimpleCookie('__Host-test=; Path=/; Secure; HttpOnly; '
+                     'SameSite=Lax; Max-Age=0'),
+    ]
+    datum = _Datum({
+        'status_code': _Datum('200', 'string'),
+        'headers': {},
+        'cookies': cookies,
+        'body': _Datum(b'ok', 'bytes'),
+    }, 'http')
+
+    kind, response = bridge._datum_to_tuple(datum)
+
+    assert kind == 'http'
+    flattened = response['cookies']
+    assert [cookie['domain'] for cookie in flattened] == [None, domain, None]
+    assert [cookie['name'] for cookie in flattened] == [
+        '__Host-test', 'session', '__Host-test']
+    assert [cookie['value'] for cookie in flattened] == ['value', 'value', '']
+    for cookie in flattened:
+        assert cookie['path'] == '/'
+        assert cookie['secure'] is True
+        assert cookie['http_only'] is True
+        assert cookie['same_site'] == 1
+    assert flattened[2]['max_age'] == 0.0
+
+
 def test_datum_to_tuple_flattens_http_outputs(monkeypatch):
     cookie = _cookie("session", "Strict")
     datum = _Datum({

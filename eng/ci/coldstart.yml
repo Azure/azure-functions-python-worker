@@ -1,0 +1,163 @@
+trigger: none
+pr: none
+
+schedules:
+  - cron: "0 5 * * *"
+    displayName: Nightly cold-start benchmark
+    branches:
+      include:
+        - dev
+    always: true
+
+parameters:
+  - name: pythonVersions
+    type: string
+    default: '3.12,3.13,3.14'
+  - name: includeHelloHttp
+    type: boolean
+    default: true
+  - name: includeHelloHttpStream
+    type: boolean
+    default: false
+  - name: hostRepoRef
+    type: string
+    default: dev
+  - name: runInstances
+    type: string
+    default: '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20'
+  - name: collectPyTrace
+    type: boolean
+    default: false
+  - name: persistSql
+    type: boolean
+    default: false
+  - name: useAuthenticatedFeed
+    type: boolean
+    default: true
+
+resources:
+  repositories:
+    - repository: 1es
+      type: git
+      name: 1ESPipelineTemplates/1ESPipelineTemplates
+      ref: refs/tags/release
+    - repository: eng
+      type: git
+      name: engineering
+      ref: refs/tags/release
+
+extends:
+  template: v1/1ES.Unofficial.PipelineTemplate.yml@1es
+  parameters:
+    pool:
+      name: 1es-pool-azfunc-benchmarking
+      image: 1es-ubuntu-22.04-benchmark-runner-vanilla
+      os: linux
+    settings:
+      clean: all
+    stages:
+      - stage: Build
+        displayName: Build Host and Python payloads
+        jobs:
+          - job: ValidateColdstart
+            displayName: Validate benchmark parameters
+            pool:
+              name: 1es-pool-azfunc-benchmarking
+              image: 1es-ubuntu-22.04-benchmark-runner-vanilla
+              os: linux
+            steps:
+              - checkout: self
+              - task: UsePythonVersion@0
+                inputs:
+                  versionSpec: '3.12'
+                  addToPath: true
+              - pwsh: |
+                  python "$(Build.SourcesDirectory)/eng/scripts/coldstart/validate_parameters.py"
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                displayName: Validate parameter values
+                env:
+                  COLDSTART_PYTHON_VERSIONS: ${{ parameters.pythonVersions }}
+                  COLDSTART_RUN_INSTANCES: ${{ parameters.runInstances }}
+                  COLDSTART_HOST_REF: ${{ parameters.hostRepoRef }}
+                  COLDSTART_INCLUDE_HELLOHTTP: ${{ parameters.includeHelloHttp }}
+                  COLDSTART_INCLUDE_HELLOHTTPSTREAM: ${{ parameters.includeHelloHttpStream }}
+          - template: /eng/templates/official/jobs/publish-host-coldstart.yml@self
+            parameters:
+              hostRepoRef: ${{ parameters.hostRepoRef }}
+          - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
+            - template: /eng/templates/official/jobs/publish-worker-coldstart.yml@self
+              parameters:
+                pythonVersion: ${{ version }}
+                includeHelloHttp: ${{ parameters.includeHelloHttp }}
+                includeHelloHttpStream: ${{ parameters.includeHelloHttpStream }}
+                useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
+      - stage: Run
+        displayName: Measure cold starts
+        dependsOn: Build
+        condition: and(not(canceled()), eq(dependencies.Build.result, 'Succeeded'))
+        jobs:
+          - ${{ if not(parameters.includeHelloHttp) }}:
+            - job: NoRunApps
+              condition: eq(1, 0)
+              steps:
+                - checkout: none
+          - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
+            - ${{ each app in split('HelloHttp', ',') }}:
+              - ${{ if and(eq(app, 'HelloHttp'), parameters.includeHelloHttp) }}:
+                - ${{ each instance in split(replace(parameters.runInstances, ' ', ''), ',') }}:
+                  - template: /eng/templates/official/jobs/run-coldstart.yml@self
+                    parameters:
+                      pythonVersion: ${{ version }}
+                      app: ${{ app }}
+                      instance: ${{ instance }}
+      - stage: Process
+        displayName: Publish cold-start results
+        dependsOn:
+          - Build
+          - Run
+        condition: and(not(canceled()), eq(dependencies.Build.result, 'Succeeded'))
+        jobs:
+          - ${{ if not(parameters.includeHelloHttp) }}:
+            - job: NoProcessApps
+              condition: eq(1, 0)
+              steps:
+                - checkout: none
+          - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
+            - ${{ each app in split('HelloHttp', ',') }}:
+              - ${{ if and(eq(app, 'HelloHttp'), parameters.includeHelloHttp) }}:
+                - template: /eng/templates/official/jobs/process-coldstart.yml@self
+                  parameters:
+                    pythonVersion: ${{ version }}
+                    app: ${{ app }}
+                    runInstances: ${{ parameters.runInstances }}
+      - ${{ if and(parameters.collectPyTrace, parameters.includeHelloHttp) }}:
+        - stage: Profile
+          displayName: Collect independent instance-1 profiles
+          dependsOn:
+            - Build
+            - Run
+          condition: and(not(canceled()), eq(dependencies.Build.result, 'Succeeded'))
+          jobs:
+            - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
+              - ${{ each app in split('HelloHttp', ',') }}:
+                - ${{ if and(eq(app, 'HelloHttp'), parameters.includeHelloHttp) }}:
+                  - template: /eng/templates/official/jobs/run-coldstart.yml@self
+                    parameters:
+                      pythonVersion: ${{ version }}
+                      app: ${{ app }}
+                      instance: '1'
+                      profileOnly: true
+                      useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
+      - ${{ if and(parameters.persistSql, parameters.includeHelloHttp) }}:
+        - stage: Persist
+          displayName: Optionally persist published results
+          dependsOn: Process
+          condition: and(not(canceled()), in(dependencies.Process.result, 'Succeeded', 'SucceededWithIssues', 'Failed'))
+          jobs:
+            - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
+              - ${{ each app in split('HelloHttp', ',') }}:
+                - ${{ if and(eq(app, 'HelloHttp'), parameters.includeHelloHttp) }}:
+                  - template: /eng/templates/official/jobs/persist-coldstart.yml@self
+                    parameters:
+                      pythonVersion: ${{ version }}
+                      app: ${{ app }}

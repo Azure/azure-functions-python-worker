@@ -1,0 +1,63 @@
+# Python cold-start benchmark
+
+The Azure DevOps pipeline at `eng/ci/coldstart.yml` measures **warmed
+placeholder specialization and the first request on a Linux CI agent**. It
+does not measure Azure resource provisioning or production cold-start latency.
+
+## Queue a run
+
+In Azure DevOps, open the pipeline configured for `eng/ci/coldstart.yml`,
+select **Run pipeline**, and choose a branch containing the pipeline.
+For a smoke run, set `pythonVersions` to `3.12` and `runInstances` to `1`.
+The YAML also schedules `dev` nightly at 05:00 UTC; CI and PR triggers are off.
+
+The pipeline needs access to `1es-pool-azfunc-benchmarking` and
+`1es-ubuntu-22.04-benchmark-runner-vanilla`. Authorization is specific to
+the pipeline; verify it before depending on the schedule. If the preferred
+pool is unavailable, the planned fallback is `1es-pool-azfunc` with
+`1es-ubuntu-24.04-min`. Results from the fallback may be noisier; do not
+compare them directly without accounting for the agent change.
+
+## Parameters
+
+- `hostRepoRef`: Host branch, tag, or commit; defaults to `dev`. Results
+  record the exact checked-out Host SHA and the worker commit.
+- `pythonVersions`: comma-separated versions; defaults to `3.12,3.13,3.14`.
+  Select `3.15` explicitly to benchmark R2P2.
+- `runInstances`: distinct positive sample IDs, comma-separated; defaults
+  to `1` through `20`. Each version/app/sample gets its own job.
+- `includeHelloHttp`: anonymous v2 GET/POST app, enabled by default.
+  `includeHelloHttpStream` must remain off until streaming works through the
+  benchmark on the supported worker models.
+- `useAuthenticatedFeed`: use `public/upstream-public` by default. Switch
+  it off to use the approved PyPI proxy when feed authentication is unavailable.
+- `collectPyTrace`: off by default. Profiles instance `1` of each selected
+  version/app in a separate job, even if sample `1` isn't in `runInstances`.
+  The agent must permit py-spy to attach to the actual worker. An attach or
+  collection failure fails the diagnostic job without affecting sample results.
+- `persistSql`: off by default. Writes already-published results only when
+  explicitly enabled and an existing `ColdStartResultsSqlConnectionString`
+  is supplied. No connection is needed to publish JSON or the summary.
+
+The anonymous apps use file-backed Host secrets and do not require external
+storage for the verified Linux placeholder scenario. Each job creates and
+masks a fresh assignment encryption key; do not configure one as a variable.
+
+## Interpret the results
+
+- `assignLatency`: the encrypted assignment POST. HTTP 200 and 202 are
+  accepted. For 202, some specialization work may still be pending.
+- `coldStartLatency`: the first Hello GET, which must return HTTP 200. This
+  interval can include pending specialization. It does not include the POST.
+- `totalLatency`: the sum of those two request durations, not a stopwatch
+  covering warmup or the later worker-reuse checks.
+
+All timings are in milliseconds. Results require positive evidence that the
+warmed worker handled the first request. Missing, failed, or unverified
+samples fail their version/app group rather than contributing zeroes.
+
+Look for `coldstart_py<major>_<minor>_<app>` and the run summary for raw
+samples, independent nearest-rank P50/P75/P99 values, and provenance.
+Optional `profile_py<major>_<minor>_<app>` artifacts contain a Speedscope
+file; profiled timings are never aggregated. Redacted Host stdout and stderr
+appear in the sample job's cleanup step, including on failure.

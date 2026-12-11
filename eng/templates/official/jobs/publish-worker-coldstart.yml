@@ -1,0 +1,65 @@
+parameters:
+  - name: pythonVersion
+    type: string
+  - name: includeHelloHttp
+    type: boolean
+  - name: includeHelloHttpStream
+    type: boolean
+  - name: useAuthenticatedFeed
+    type: boolean
+
+jobs:
+  - job: Build_Py${{ replace(parameters.pythonVersion, '.', '_') }}
+    displayName: Publish Python ${{ parameters.pythonVersion }} worker and apps
+    dependsOn: ValidateColdstart
+    timeoutInMinutes: 180
+    pool:
+      name: 1es-pool-azfunc-benchmarking
+      image: 1es-ubuntu-22.04-benchmark-runner-vanilla
+      os: linux
+    variables:
+      pythonVersion: ${{ parameters.pythonVersion }}
+      prodV4Path: workers/python/prodV4/worker.py
+      proxyV4Path: workers/python/proxyV4/worker.py
+    templateContext:
+      outputParentDirectory: $(Build.ArtifactStagingDirectory)
+      outputs:
+        - output: pipelineArtifact
+          targetPath: $(Build.ArtifactStagingDirectory)/coldstart-payload
+          artifactName: coldstart_worker_py${{ replace(parameters.pythonVersion, '.', '_') }}
+    steps:
+      - checkout: self
+      - ${{ if in(parameters.pythonVersion, '3.10', '3.11', '3.12', '3.13', '3.14') }}:
+        - template: ../../../pack/templates/nix_env_gen.yml
+          parameters:
+            pythonVersion: ${{ parameters.pythonVersion }}
+            artifactName: coldstart_worker_py${{ replace(parameters.pythonVersion, '.', '_') }}
+            grpcBuild: x86_64-linux-gnu.so
+            pipFeed: public/upstream-public
+            useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
+      - ${{ else }}:
+        - template: ../../../pack/templates/r2p2_env_gen.yml
+          parameters:
+            pythonVersion: ${{ parameters.pythonVersion }}
+            artifactName: coldstart_worker_py${{ replace(parameters.pythonVersion, '.', '_') }}
+            osName: LINUX
+            architecture: x64
+            pipFeed: public/upstream-public
+            useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
+      - pwsh: |
+          python "$(Build.SourcesDirectory)/eng/scripts/coldstart/stage_payload.py" `
+            --worker-stage "$(Build.ArtifactStagingDirectory)" `
+            --config "$(Build.SourcesDirectory)/workers/python/prodV4/worker.config.json" `
+            --apps-root "$(Build.SourcesDirectory)/workers/tests/perf/apps" `
+            --python-version "${{ parameters.pythonVersion }}" `
+            --worker-commit "$(Build.SourceVersion)" `
+            --output "$(Agent.TempDirectory)/coldstart-payload.tar.gz"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path "$(Build.ArtifactStagingDirectory)/coldstart-payload" | Out-Null
+          Copy-Item -LiteralPath "$(Agent.TempDirectory)/coldstart-payload.tar.gz" `
+            -Destination "$(Build.ArtifactStagingDirectory)/coldstart-payload/payload.tar.gz"
+        name: StagePayload
+        displayName: Stage and archive worker and apps
+        env:
+          COLDSTART_INCLUDE_HELLOHTTP: ${{ parameters.includeHelloHttp }}
+          COLDSTART_INCLUDE_HELLOHTTPSTREAM: ${{ parameters.includeHelloHttpStream }}

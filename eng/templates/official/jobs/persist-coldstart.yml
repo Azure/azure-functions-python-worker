@@ -1,0 +1,48 @@
+parameters:
+  - name: pythonVersion
+    type: string
+  - name: app
+    type: string
+
+jobs:
+  - job: Persist_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+    displayName: Persist Python ${{ parameters.pythonVersion }} ${{ parameters.app }}
+    pool:
+      name: 1es-pool-azfunc-benchmarking
+      image: 1es-ubuntu-22.04-benchmark-runner-vanilla
+      os: linux
+    variables:
+      processingStatus: $[stageDependencies.Process.Process_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.result]
+    condition: eq(variables['processingStatus'], 'Succeeded')
+    steps:
+      - checkout: self
+      - download: current
+        artifact: coldstart_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: '3.12'
+          addToPath: true
+      - task: UseDotNet@2
+        inputs:
+          packageType: sdk
+          version: 9.x
+      - pwsh: |
+          $connection = $env:COLDSTART_SQL_CONNECTION
+          if ([string]::IsNullOrWhiteSpace($connection) -or $connection.StartsWith('$(')) {
+            Write-Host "No existing SQL connection was supplied; persistence was skipped."
+            exit 0
+          }
+          $writerDirectory = "$(Agent.TempDirectory)/coldstart-writer"
+          dotnet tool install Microsoft.Azure.Functions.ColdStartDataWriter `
+            --tool-path $writerDirectory --version 0.0.0-alpha.8 `
+            --add-source "https://pkgs.dev.azure.com/azfunc/public/_packaging/infra/nuget/v3/index.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python "$(Build.SourcesDirectory)/eng/scripts/coldstart/persist_sql.py" `
+            --writer "$writerDirectory/func-cold-start-data-writer" `
+            --document "$(Pipeline.Workspace)/coldstart_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}/coldstart-results.json" `
+            --description $env:COLDSTART_DESCRIPTION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        displayName: Persist result using an existing SQL connection
+        env:
+          COLDSTART_DESCRIPTION: Python ${{ parameters.pythonVersion }} ${{ parameters.app }}
+          COLDSTART_SQL_CONNECTION: $(ColdStartResultsSqlConnectionString)

@@ -23,6 +23,8 @@ parameters:
   hostArchitecture: ''
   cpythonSourceSha256: ''
   cpythonWindowsSdkSha256: ''
+  pipFeed: 'public/PythonWorker_PublicPackages'
+  useAuthenticatedFeed: true
 
 steps:
 - ${{ if and(eq(parameters.osName, 'WINDOWS'), eq(parameters.architecture, 'arm64')) }}:
@@ -45,11 +47,16 @@ steps:
       vstsFeedPackage: 'cpython-source'
       vstsPackageVersion: '${{ parameters.pythonVersion }}'
       downloadDirectory: '$(Agent.TempDirectory)/cpython-source/${{ parameters.pythonVersion }}'
-- task: PipAuthenticate@1
-  displayName: 'Authenticate pip to CFS'
-  inputs:
-    artifactFeeds: 'public/PythonWorker_PublicPackages'
-    onlyAddExtraIndex: false
+- ${{ if eq(parameters.useAuthenticatedFeed, true) }}:
+  - task: PipAuthenticate@1
+    displayName: 'Authenticate pip to CFS'
+    inputs:
+      artifactFeeds: ${{ parameters.pipFeed }}
+      onlyAddExtraIndex: false
+- ${{ if eq(parameters.useAuthenticatedFeed, false) }}:
+  - powershell: |
+      Write-Host "##vso[task.setvariable variable=PIP_INDEX_URL]https://packagefeedproxy.microsoft.io/pypi/simple"
+    displayName: 'Use the approved PyPI proxy'
 - task: UsePythonVersion@0
   inputs:
     versionSpec: ${{ parameters.pythonVersion }}

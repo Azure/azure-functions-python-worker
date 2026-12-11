@@ -36,7 +36,7 @@ def main():
             os.environ.get("COLDSTART_RUN_INSTANCES", ""),
             os.environ.get("COLDSTART_HOST_REF", ""),
             [os.environ.get(f"COLDSTART_INCLUDE_{app}", "")
-             for app in ("HELLOHTTP", "HELLOHTTPV1", "HELLOHTTPSTREAM")],
+             for app in ("HELLOHTTP", "HELLOHTTPSTREAM")],
         )
     except ValueError as exc:
         print(f"Invalid cold-start parameters: {exc}", file=sys.stderr)

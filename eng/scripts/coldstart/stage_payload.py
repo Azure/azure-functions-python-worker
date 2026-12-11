@@ -15,7 +15,7 @@ import tarfile
 import tempfile
 
 
-APPS = ("HelloHttp", "HelloHttpV1", "HelloHttpStream")
+APPS = ("HelloHttp", "HelloHttpStream")
 PINNED_REQUIREMENT = re.compile(r"^[A-Za-z0-9_.-]+==[A-Za-z0-9_.!+-]+(?:\s*;.*)?$")
 
 

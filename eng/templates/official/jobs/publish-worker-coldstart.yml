@@ -3,8 +3,6 @@ parameters:
     type: string
   - name: includeHelloHttp
     type: boolean
-  - name: includeHelloHttpV1
-    type: boolean
   - name: includeHelloHttpStream
     type: boolean
   - name: useAuthenticatedFeed
@@ -52,7 +50,7 @@ jobs:
           python "$(Build.SourcesDirectory)/eng/scripts/coldstart/stage_payload.py" `
             --worker-stage "$(Build.ArtifactStagingDirectory)" `
             --config "$(Build.SourcesDirectory)/workers/python/prodV4/worker.config.json" `
-            --apps-root "$(Build.SourcesDirectory)/perf/apps" `
+            --apps-root "$(Build.SourcesDirectory)/workers/tests/perf/apps" `
             --python-version "${{ parameters.pythonVersion }}" `
             --worker-commit "$(Build.SourceVersion)" `
             --output "$(Agent.TempDirectory)/coldstart-payload.tar.gz"
@@ -64,5 +62,4 @@ jobs:
         displayName: Stage and archive worker and apps
         env:
           COLDSTART_INCLUDE_HELLOHTTP: ${{ parameters.includeHelloHttp }}
-          COLDSTART_INCLUDE_HELLOHTTPV1: ${{ parameters.includeHelloHttpV1 }}
           COLDSTART_INCLUDE_HELLOHTTPSTREAM: ${{ parameters.includeHelloHttpStream }}

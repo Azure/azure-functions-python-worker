@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
-APPS = ROOT / "perf" / "apps"
+APPS = ROOT / "workers" / "tests" / "perf" / "apps"
 
 
 def load_module(name, path):
@@ -47,16 +47,6 @@ class ColdstartAppTests(unittest.TestCase):
         self.assertEqual(trigger["route"], "Hello")
         self.assertEqual({method.lower() for method in trigger["methods"]}, {"get", "post"})
         self.assert_response(module.hello)
-
-    def test_v1_anonymous_get_and_post(self):
-        app = APPS / "HelloHttpV1" / "Hello"
-        bindings = json.loads((app / "function.json").read_text(encoding="utf-8"))["bindings"]
-        trigger = next(binding for binding in bindings if binding["type"] == "httpTrigger")
-        self.assertEqual(trigger["authLevel"], "anonymous")
-        self.assertEqual(trigger["route"], "Hello")
-        self.assertEqual(set(trigger["methods"]), {"get", "post"})
-        module = load_module("coldstart_hello_v1", app / "__init__.py")
-        self.assert_response(module.main)
 
 
 if __name__ == "__main__":

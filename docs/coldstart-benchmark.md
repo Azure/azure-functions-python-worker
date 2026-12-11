@@ -27,9 +27,8 @@ compare them directly without accounting for the agent change.
 - `runInstances`: distinct positive sample IDs, comma-separated; defaults
   to `1` through `20`. Each version/app/sample gets its own job.
 - `includeHelloHttp`: anonymous v2 GET/POST app, enabled by default.
-  `includeHelloHttpV1` opts in to the v1 app. `includeHelloHttpStream` must
-  remain off until streaming works through the benchmark on the supported
-  worker models.
+  `includeHelloHttpStream` must remain off until streaming works through the
+  benchmark on the supported worker models.
 - `useAuthenticatedFeed`: use `public/upstream-public` by default. Switch
   it off to use the approved PyPI proxy when feed authentication is unavailable.
 - `collectPyTrace`: off by default. Profiles instance `1` of each selected

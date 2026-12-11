@@ -1,4 +1,0 @@
-azure-functions==1.27.0b1; python_version < "3.13"
-azure-functions==2.4.0; python_version >= "3.13"
-Werkzeug==3.1.9
-MarkupSafe==3.0.4

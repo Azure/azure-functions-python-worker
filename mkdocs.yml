@@ -75,6 +75,7 @@ validation:
 
 nav:
   - Home: index.md
+  - Python cold-start benchmark: coldstart-benchmark.md
   - Architecture:
       - Evolution Overview: architecture/overview.md
       - 5-Repo Ecosystem: architecture/ecosystem.md

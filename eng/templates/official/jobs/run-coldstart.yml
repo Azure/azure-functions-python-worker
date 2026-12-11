@@ -1,0 +1,47 @@
+parameters:
+  - name: pythonVersion
+    type: string
+  - name: app
+    type: string
+  - name: instance
+    type: string
+  - name: profileOnly
+    type: boolean
+    default: false
+  - name: useAuthenticatedFeed
+    type: boolean
+    default: true
+
+jobs:
+  - ${{ if parameters.profileOnly }}:
+    - job: Profile_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+      displayName: Profile Python ${{ parameters.pythonVersion }} ${{ parameters.app }}
+      variables:
+        coldstartPythonVersion: $[stageDependencies.Build.Build_Py${{ replace(parameters.pythonVersion, '.', '_') }}.outputs['StagePayload.pythonFullVersion']]
+      templateContext:
+        outputParentDirectory: $(Build.ArtifactStagingDirectory)
+        outputs:
+          - output: pipelineArtifact
+            targetPath: $(Build.ArtifactStagingDirectory)/coldstart-profile
+            artifactName: profile_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+      steps:
+        - template: ../steps/run-coldstart.yml
+          parameters:
+            pythonVersion: ${{ parameters.pythonVersion }}
+            app: ${{ parameters.app }}
+            instance: '1'
+            profileOnly: true
+            useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
+  - ${{ else }}:
+    - job: Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ parameters.instance }}
+      displayName: Measure Python ${{ parameters.pythonVersion }} ${{ parameters.app }} (${{ parameters.instance }})
+      variables:
+        coldstartPythonVersion: $[stageDependencies.Build.Build_Py${{ replace(parameters.pythonVersion, '.', '_') }}.outputs['StagePayload.pythonFullVersion']]
+      steps:
+        - template: ../steps/run-coldstart.yml
+          parameters:
+            pythonVersion: ${{ parameters.pythonVersion }}
+            app: ${{ parameters.app }}
+            instance: ${{ parameters.instance }}
+            profileOnly: false
+            useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}

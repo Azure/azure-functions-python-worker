@@ -1,0 +1,60 @@
+parameters:
+  - name: pythonVersion
+    type: string
+  - name: app
+    type: string
+  - name: runInstances
+    type: string
+
+jobs:
+  - job: Process_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+    displayName: Process Python ${{ parameters.pythonVersion }} ${{ parameters.app }}
+    condition: always()
+    pool:
+      name: 1es-pool-azfunc-benchmarking
+      image: 1es-ubuntu-22.04-benchmark-runner-vanilla
+      os: linux
+    variables:
+      hostCommit: $[stageDependencies.Build.BuildHost.outputs['CheckoutHost.hostCommit']]
+      ${{ each instance in split(replace(parameters.runInstances, ' ', ''), ',') }}:
+        sampleStatus${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.result]
+        sampleCold${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.coldStartLatency']]
+        sampleAssign${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.assignLatency']]
+        sampleTotal${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.totalLatency']]
+        samplePlaceholder${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.placeholderHit']]
+        sampleImage${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.agentImage']]
+        sampleCpus${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.cpuCount']]
+    templateContext:
+      outputParentDirectory: $(Build.ArtifactStagingDirectory)
+      outputs:
+        - output: pipelineArtifact
+          targetPath: $(Build.ArtifactStagingDirectory)/coldstart-results
+          artifactName: coldstart_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+    steps:
+      - checkout: self
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: '3.12'
+          addToPath: true
+      - pwsh: |
+          python "$(Build.SourcesDirectory)/eng/scripts/coldstart/process_coldstart.py" `
+            --instances $env:COLDSTART_INSTANCES `
+            --python-version $env:COLDSTART_PYTHON_VERSION `
+            --app $env:COLDSTART_APP `
+            --output "$(Build.ArtifactStagingDirectory)/coldstart-results/coldstart-results.json" `
+            --summary "$(Build.ArtifactStagingDirectory)/coldstart-results/summary.md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        displayName: Validate and summarize samples
+        env:
+          COLDSTART_INSTANCES: ${{ replace(parameters.runInstances, ' ', '') }}
+          COLDSTART_PYTHON_VERSION: ${{ parameters.pythonVersion }}
+          COLDSTART_APP: ${{ parameters.app }}
+          COLDSTART_HOST_COMMIT: $(hostCommit)
+          ${{ each instance in split(replace(parameters.runInstances, ' ', ''), ',') }}:
+            COLDSTART_${{ instance }}_JOB_STATUS: $(sampleStatus${{ instance }})
+            COLDSTART_${{ instance }}_COLD: $(sampleCold${{ instance }})
+            COLDSTART_${{ instance }}_ASSIGN: $(sampleAssign${{ instance }})
+            COLDSTART_${{ instance }}_TOTAL: $(sampleTotal${{ instance }})
+            COLDSTART_${{ instance }}_PLACEHOLDER_HIT: $(samplePlaceholder${{ instance }})
+            COLDSTART_${{ instance }}_AGENT_IMAGE: $(sampleImage${{ instance }})
+            COLDSTART_${{ instance }}_CPU_COUNT: $(sampleCpus${{ instance }})

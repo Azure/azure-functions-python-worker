@@ -28,4 +28,4 @@
 
 - [x] 4.1 Run the new script unit tests and relevant repository lint/docs checks locally; record exact commands and results.
 - [ ] 4.2 Queue a manual Linux run for at least one Python version with the configured sample set; verify every sample passes, the intended worker and placeholder reuse are confirmed, all percentile sets appear in the summary, and the JSON artifact is published.
-- [ ] 4.3 Review changes and open a PR using the repository template and complete its checklist; include exact validation results and a link to the manual run, or explicitly state why a run could not be queued, plus any fallback-pool noise.
+- [x] 4.3 Review changes and open a PR using the repository template and complete its checklist; include exact validation results and a link to the manual run, or explicitly state why a run could not be queued, plus any fallback-pool noise.

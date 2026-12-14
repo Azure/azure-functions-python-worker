@@ -23,10 +23,14 @@ class _ExecCalled(Exception):
 def test_worker_execs_native_binary_with_forwarded_arguments(
         monkeypatch, platform_name, binary_name):
     captured = {}
+    monkeypatch.delenv("AZURE_FUNCTIONS_WORKER_PYTHON_EXECUTABLE",
+                       raising=False)
 
     def fake_execv(executable, arguments):
         captured["executable"] = executable
         captured["arguments"] = arguments
+        captured["python_executable"] = os.environ.get(
+            "AZURE_FUNCTIONS_WORKER_PYTHON_EXECUTABLE")
         raise _ExecCalled
 
     monkeypatch.setattr(os, "name", platform_name)
@@ -41,4 +45,5 @@ def test_worker_execs_native_binary_with_forwarded_arguments(
     assert captured == {
         "executable": expected,
         "arguments": [expected, "--host", "localhost", "--port", "5001"],
+        "python_executable": sys.executable,
     }

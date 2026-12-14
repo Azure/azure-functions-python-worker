@@ -32,29 +32,29 @@ def _platform_dir_name() -> str:
         'Docker tests use the worker shipped in the image.')
 @skipIf(is_envvar_true(PYAZURE_INTEGRATION_TEST),
         'Integration tests use the Core Tools worker directory.')
-@skipIf(sys.version_info[:2] >= testutils.R2P2_MIN_VERSION,
-        'R2P2 uses a native launcher and a separate module cache cleanup.')
 class TestMultiprocessingSpawnFunctions(testutils.WebHostTestCase):
-    """Regression tests for
-    https://github.com/Azure/azure-functions-python-worker/issues/1903
+    """Regression tests for multiprocessing spawn on all worker models.
 
-    The worker is launched from a production-like
-    ``python/<major>.<minor>/<OS>/X64`` directory, so ``worker.py`` (the
-    ``__main__`` module) lives inside the worker dependency path that is
-    cleared from ``sys.modules`` when customer dependencies are prioritized.
-    Spawned child processes need ``sys.modules['__main__']`` to start.
+    Classic/proxy workers need ``__main__`` preserved during dependency
+    cleanup; R2P2 must restore the Python executable after handing off to its
+    native launcher. The production-like worker directory exercises both.
     """
     project_root = testutils.E2E_TESTS_ROOT / 'multiprocessing_functions'
 
     @classmethod
     def setUpClass(cls):
         cls._worker_root = tempfile.mkdtemp()
+        source_worker_dir = (
+            testutils.R2P2_PATH
+            if sys.version_info[:2] >= testutils.R2P2_MIN_VERSION
+            else testutils.WORKER_PATH
+        )
         cls.worker_dir = pathlib.Path(cls._worker_root).resolve().joinpath(
             'python',
             f'{sys.version_info.major}.{sys.version_info.minor}',
             _platform_dir_name(),
             'X64')
-        shutil.copytree(testutils.WORKER_PATH, cls.worker_dir)
+        shutil.copytree(source_worker_dir, cls.worker_dir)
 
         os_environ = os.environ.copy()
         os_environ[PYAZURE_WORKER_DIR] = str(cls.worker_dir)
@@ -80,6 +80,8 @@ class TestMultiprocessingSpawnFunctions(testutils.WebHostTestCase):
 
     def _assert_main_preserved(self, result):
         self.assertTrue(result['main_present'])
+        if sys.version_info[:2] >= testutils.R2P2_MIN_VERSION:
+            return
         # Guards the test setup: the bug only reproduces when __main__ is
         # loaded from the worker dependency path.
         self.assertTrue(

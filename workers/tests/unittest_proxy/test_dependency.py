@@ -1,6 +1,8 @@
 import multiprocessing.spawn
+import subprocess
 import sys
 import os
+import textwrap
 from types import ModuleType
 from unittest.mock import patch
 
@@ -316,3 +318,53 @@ def test_remove_module_cache_keeps_main_for_multiprocessing_spawn():
             sys.modules['__main__'] = original_main
         else:
             sys.modules.pop('__main__', None)
+
+
+def test_prioritize_customer_dependencies_keeps_spawn_working(tmp_path):
+    """Run a real worker-like process whose __main__ lives in the worker
+    dependency path, prioritize customer dependencies, and start a spawned
+    child process.
+    """
+    worker_script = textwrap.dedent('''
+        if __name__ == '__main__':
+            import multiprocessing
+            import os
+            import sys
+
+            from proxy_worker.utils.dependency import DependencyManager
+
+            DependencyManager.initialize()
+            worker_dir = os.path.dirname(os.path.abspath(__file__))
+            assert os.path.normcase(DependencyManager.worker_deps_path) \\
+                == os.path.normcase(worker_dir), \\
+                DependencyManager.worker_deps_path
+
+            DependencyManager.prioritize_customer_dependencies()
+            assert '__main__' in sys.modules
+
+            process = multiprocessing.get_context('spawn').Process(
+                target=os.getpid)
+            process.start()
+            process.join(60)
+            sys.exit(process.exitcode)
+    ''')
+    proxy_worker_root = os.path.dirname(os.path.dirname(
+        sys.modules['proxy_worker'].__file__))
+    platform_dir = {'win32': 'WINDOWS', 'darwin': 'OSX'}.get(
+        sys.platform, 'LINUX')
+    worker_dir = tmp_path.resolve().joinpath(
+        'python', f'{sys.version_info.major}.{sys.version_info.minor}',
+        platform_dir, 'X64')
+    worker_dir.mkdir(parents=True)
+    script_path = worker_dir / 'worker.py'
+    script_path.write_text(worker_script)
+
+    env = os.environ.copy()
+    env['PYTHONPATH'] = os.pathsep.join(
+        p for p in (proxy_worker_root, env.get('PYTHONPATH')) if p)
+    result = subprocess.run(
+        [sys.executable, str(script_path)], env=env, cwd=str(tmp_path),
+        capture_output=True, text=True, timeout=120)
+
+    assert result.returncode == 0, (
+        f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}')

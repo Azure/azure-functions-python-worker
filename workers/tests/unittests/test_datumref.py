@@ -134,8 +134,10 @@ class TestDatumRef(unittest.TestCase):
         host_only = SimpleCookie('session=host; Path=/')
         domain_cookie = SimpleCookie(
             'session=domain; Domain=example.com; Path=/')
-        for cookies in ([host_only, domain_cookie],
-                [domain_cookie, host_only]):
+        for cookies in (
+            [host_only, domain_cookie],
+            [domain_cookie, host_only],
+        ):
             with self.subTest(first_value=cookies[0]['session'].value):
                 rpc_cookies = parse_to_rpc_http_cookie_list(cookies)
                 self.assertEqual(len(rpc_cookies), 2)

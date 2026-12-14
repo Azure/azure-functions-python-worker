@@ -637,18 +637,19 @@ class TestInvocationTracking(unittest.TestCase):
         async def dummy_coro():
             return "test"
 
-        # Create mock loop
-        mock_loop = Mock()
+        loop = asyncio.new_event_loop()
+        self.addCleanup(loop.close)
 
         with patch('asyncio.current_task', return_value=parent_task):
             # Create ContextEnabledTask
-            task = ContextEnabledTask(dummy_coro(), mock_loop)
+            task = ContextEnabledTask(dummy_coro(), loop)
 
             # Should inherit parent's invocation ID
             self.assertEqual(
                 getattr(task, ContextEnabledTask.AZURE_INVOCATION_ID),
                 "parent-invocation-123"
             )
+        loop.run_until_complete(task)
 
     def test_context_enabled_task_set_invocation_id(self):
         """Test setting invocation ID on ContextEnabledTask"""
@@ -656,10 +657,11 @@ class TestInvocationTracking(unittest.TestCase):
         async def dummy_coro():
             return "test"
 
-        mock_loop = Mock()
+        loop = asyncio.new_event_loop()
+        self.addCleanup(loop.close)
 
         with patch('asyncio.current_task', return_value=None):
-            task = ContextEnabledTask(dummy_coro(), mock_loop)
+            task = ContextEnabledTask(dummy_coro(), loop)
 
             # Set invocation ID
             test_id = "direct-set-456"
@@ -670,6 +672,7 @@ class TestInvocationTracking(unittest.TestCase):
                 getattr(task, ContextEnabledTask.AZURE_INVOCATION_ID),
                 test_id
             )
+        loop.run_until_complete(task)
 
     def test_thread_safety_concurrent_access(self):
         """Test thread safety of invocation ID operations"""
@@ -715,7 +718,7 @@ class TestInvocationTracking(unittest.TestCase):
                              f"Thread {thread_num}: {original} != {retrieved}")
 
 
-class TestDispatcherInvocationHandling(unittest.TestCase):
+class TestDispatcherInvocationHandling(unittest.IsolatedAsyncioTestCase):
     """Test dispatcher's handling of invocation requests with ID tracking"""
 
     def setUp(self):
@@ -742,7 +745,6 @@ class TestDispatcherInvocationHandling(unittest.TestCase):
     @patch("proxy_worker.dispatcher.protos.StreamingMessage")
     @patch("proxy_worker.dispatcher.logger")
     @patch("proxy_worker.dispatcher.asyncio.current_task")
-    @pytest.mark.asyncio
     async def test_invocation_request_sets_all_contexts(
             self, mock_current_task, mock_logger, mock_streaming,
             mock_library_worker):
@@ -790,7 +792,6 @@ class TestDispatcherInvocationHandling(unittest.TestCase):
     @patch("proxy_worker.dispatcher.protos.StreamingMessage")
     @patch("proxy_worker.dispatcher.logger")
     @patch("proxy_worker.dispatcher.asyncio.current_task")
-    @pytest.mark.asyncio
     async def test_invocation_request_cleans_up_on_exception(
             self, mock_current_task, mock_logger, mock_streaming,
             mock_library_worker):
@@ -830,7 +831,6 @@ class TestDispatcherInvocationHandling(unittest.TestCase):
     @patch("proxy_worker.dispatcher._library_worker")
     @patch("proxy_worker.dispatcher.protos.StreamingMessage")
     @patch("proxy_worker.dispatcher.logger")
-    @pytest.mark.asyncio
     async def test_invocation_request_handles_no_current_task(
             self, mock_logger, mock_streaming, mock_library_worker):
         """Test invocation request when no current asyncio task exists"""

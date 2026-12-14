@@ -103,15 +103,15 @@ jobs:
               --overwrite
           done
 
-          # Generate a container-level SAS token valid for 1 day
+          # Generate a container-level SAS token valid for 2 hours
           SAS_TOKEN=$(az storage container generate-sas \
             --name apps \
             --permissions r \
-            --expiry $(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ) \
+            --expiry $(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ) \
             --connection-string "$(AZURE_STORAGE_CONNECTION_STRING)" \
             --output tsv)
           
-          echo "##vso[task.setvariable variable=CONTAINER_SAS_TOKEN]$SAS_TOKEN"
+          echo "##vso[task.setvariable variable=CONTAINER_SAS_TOKEN;issecret=true]$SAS_TOKEN"
 
           # List blobs in the container to verify uploads
           echo "Verifying uploaded blobs in 'apps' container..."
@@ -124,12 +124,6 @@ jobs:
           AZURE_STORAGE_CONNECTION_STRING: $(AZURE_STORAGE_CONNECTION_STRING)      
           
         displayName: 'Setup Function App Packages in Azurite'
-        condition: and(eq(variables.isSdkRelease, false), eq(variables.isExtensionsRelease, false), eq(variables['USETESTPYTHONSDK'], false), eq(variables['USETESTPYTHONEXTENSIONS'], false))
-
-      - powershell: |
-          Write-Host "CONTAINER_SAS_TOKEN: $(CONTAINER_SAS_TOKEN)"
-        displayName: 'Display CONTAINER_SAS_TOKEN variable'
-        # Skip as this variable is defined only for non-release branches
         condition: and(eq(variables.isSdkRelease, false), eq(variables.isExtensionsRelease, false), eq(variables['USETESTPYTHONSDK'], false), eq(variables['USETESTPYTHONEXTENSIONS'], false))
 
       - bash: |

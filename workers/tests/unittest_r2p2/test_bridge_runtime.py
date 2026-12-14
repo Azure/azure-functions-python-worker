@@ -175,6 +175,40 @@ def test_current_invocation_id_without_runtime_state(monkeypatch):
     assert bridge._current_invocation_id() is None
 
 
+@pytest.mark.parametrize(("version", "runtime"), [
+    ("v1", "azure_functions_runtime_v1"),
+    ("v2", "azure_functions_runtime"),
+])
+def test_executor_overlay_supports_older_runtime_context(
+        monkeypatch, version, runtime):
+    package = f"_old_runtime_{version}"
+    for name in (package, f"{package}.bindings", f"{package}.utils"):
+        module = ModuleType(name)
+        module.__path__ = []
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setitem(
+        sys.modules, f"{package}.bindings.context",
+        ModuleType(f"{package}.bindings.context"))
+
+    root = Path(__file__).resolve().parents[3]
+    source = (root / "runtimes" / version / runtime / "utils" / "executor.py")
+    spec = importlib.util.spec_from_file_location(
+        f"{package}.utils.executor", source)
+    executor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(executor)
+    context = SimpleNamespace(thread_local_storage=threading.local())
+    observed = []
+
+    def invoke():
+        observed.append((context.thread_local_storage.invocation_id,
+                         executor.invocation_id_cv.get()))
+
+    executor.run_sync_func("invocation", context, invoke, {})
+    assert observed == [("invocation", "invocation")]
+    assert context.thread_local_storage.invocation_id is None
+    assert executor.invocation_id_cv.get() is None
+
+
 def test_rpc_log_handler_emits_user_and_system_fields(monkeypatch):
     sink = _Sink()
     monkeypatch.setattr(bridge, "_log_sink", sink)

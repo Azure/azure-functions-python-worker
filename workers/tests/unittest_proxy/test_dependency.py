@@ -1,5 +1,7 @@
+import multiprocessing.spawn
 import sys
 import os
+from types import ModuleType
 from unittest.mock import patch
 
 import pytest
@@ -284,3 +286,33 @@ def test_add_cx_deps_to_sys_path_none_path_no_action(
     assert sys.path == original_sys_path
     mock_clear.assert_not_called()
     mock_is_azure.assert_called_once()
+
+
+def test_remove_module_cache_keeps_main_for_multiprocessing_spawn():
+    target_path = os.path.abspath(os.path.join("mock", "worker", "path"))
+    original_main = sys.modules.get('__main__')
+    dummy_name = "test_customer_dependency"
+    dummy_module = ModuleType(dummy_name)
+    dummy_module.__file__ = os.path.join(target_path, "dummy.py")
+    sys.modules[dummy_name] = dummy_module
+
+    try:
+        dummy_main = ModuleType('__main__')
+        dummy_main.__file__ = os.path.join(target_path, "worker.py")
+        dummy_main.__spec__ = None
+        sys.modules['__main__'] = dummy_main
+
+        DependencyManager._remove_module_cache(target_path)
+        assert dummy_name not in sys.modules
+        assert sys.modules['__main__'] is dummy_main
+        preparation_data = multiprocessing.spawn.get_preparation_data(
+            'SpawnProcess-1')
+        assert os.path.normcase(
+            preparation_data['init_main_from_path']
+        ) == os.path.normcase(os.path.abspath(dummy_main.__file__))
+    finally:
+        sys.modules.pop(dummy_name, None)
+        if original_main is not None:
+            sys.modules['__main__'] = original_main
+        else:
+            sys.modules.pop('__main__', None)

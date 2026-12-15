@@ -5,18 +5,24 @@
 Structural and native-binary checks work on cross-build hosts. --check-imports
 additionally requires matching target Python/OS/architecture with -I -S, and
 checks legacy/proxy imports and launcher startup without a Functions host.
-R2P2 validation checks layout, pruned packages and executable architecture;
-its embedded Python/bridge startup requires separate native integration tests.
+R2P2 validation checks layout, pruned packages and executable architecture.
+On Windows, --check-windows-manifest inspects its embedded manifest and
+--check-long-path-startup tests the packaged worker from a long path.
 """
 
 import argparse
+import ctypes
 import importlib
 import os
 import platform
 import re
+import shutil
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -30,6 +36,14 @@ PROTO_MODULES = (
 )
 RUNTIMES = ("azure_functions_runtime", "azure_functions_runtime_v1")
 FORBIDDEN_R2P2 = ("azure_functions_worker", "proxy_worker", "grpc", "uvloop")
+MAX_PATH = 260  # Includes the terminating NUL.
+R2P2_CONVERTER = Path(
+    "azure_functions_runtime/bindings/nullable_converters.py")
+MANIFEST_SETTING = (
+    "./{urn:schemas-microsoft-com:asm.v3}application/"
+    "{urn:schemas-microsoft-com:asm.v3}windowsSettings/"
+    "{http://schemas.microsoft.com/SMI/2016/WindowsSettings}longPathAware"
+)
 
 
 def parse_python_version(value):
@@ -123,6 +137,121 @@ def validate_binary(path, os_name, architecture):
                            f"found machine types {sorted(machines)}")
 
 
+def verify_windows_long_path_manifest(exe):
+    if sys.platform != "win32":
+        raise RuntimeError("Windows is required to inspect the embedded manifest")
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    functions = {
+        "LoadLibraryExW": ((wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD),
+                           wintypes.HMODULE),
+        "FindResourceW": ((wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p),
+                          wintypes.HRSRC),
+        "SizeofResource": ((wintypes.HMODULE, wintypes.HRSRC), wintypes.DWORD),
+        "LoadResource": ((wintypes.HMODULE, wintypes.HRSRC), wintypes.HGLOBAL),
+        "LockResource": ((wintypes.HGLOBAL,), ctypes.c_void_p),
+        "FreeLibrary": ((wintypes.HMODULE,), wintypes.BOOL),
+    }
+    for name, (argtypes, restype) in functions.items():
+        function = getattr(kernel32, name)
+        function.argtypes, function.restype = argtypes, restype
+
+    # LOAD_LIBRARY_AS_DATAFILE reads resources without executing target code.
+    module = kernel32.LoadLibraryExW(str(exe), None, 2)
+    if not module:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        resource = kernel32.FindResourceW(module, 1, 24)  # EXE manifest, RT_MANIFEST
+        if not resource:
+            raise RuntimeError(f"No embedded application manifest in {exe}")
+        data = kernel32.LoadResource(module, resource)
+        address = kernel32.LockResource(data) if data else None
+        if not address:
+            raise RuntimeError(f"Unable to read embedded application manifest in {exe}")
+        manifest = ET.fromstring(ctypes.string_at(
+            address, kernel32.SizeofResource(module, resource)))
+    finally:
+        kernel32.FreeLibrary(module)
+    if (manifest.findtext(MANIFEST_SETTING) or "").strip() != "true":
+        raise RuntimeError(
+            f"Embedded manifest in {exe} does not set longPathAware=true")
+    print(f"Verified embedded longPathAware=true in {exe}", flush=True)
+
+
+def path_length(path):
+    return len(str(path).encode("utf-16-le")) // 2
+
+
+def verify_r2p2_long_path_startup(payload):
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                        r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+        if winreg.QueryValueEx(key, "LongPathsEnabled")[0] != 1:
+            raise RuntimeError(
+                "The startup check requires Windows LongPathsEnabled=1")
+
+    payload = Path(payload).resolve()
+    with tempfile.TemporaryDirectory(prefix="r2p2-") as temp:
+        base = Path(temp).resolve()
+        padding = max(1, MAX_PATH - path_length(base / R2P2_CONVERTER) - 1)
+        worker = base / ("w" * padding)
+        converter = worker / R2P2_CONVERTER
+        if (path_length(converter) < MAX_PATH
+                or not (payload / R2P2_CONVERTER).is_file()):
+            raise RuntimeError(
+                f"Cannot stage the packaged converter at {converter}")
+        exe = worker / "r2p2.exe"
+        native_paths = [
+            exe,
+            *(worker / path.relative_to(payload)
+              for path in payload.rglob("*")
+              if path.suffix.lower() in (".pyd", ".dll")),
+        ]
+        for path in native_paths:
+            if path_length(path) >= MAX_PATH:
+                raise RuntimeError(
+                    f"Native loader path is too long for this test: {path}")
+        shutil.copytree(
+            payload, worker, ignore=shutil.ignore_patterns("__pycache__"))
+
+        (base / "function_app.py").touch()
+        env = {
+            name: value for name, value in os.environ.items()
+            if not name.upper().startswith("PYTHON")
+        }
+        env.update(
+            PATH=str(sys.base_prefix) + os.pathsep + os.environ["PATH"],
+            PYTHONHOME=sys.base_prefix,
+            PYTHONIOENCODING="utf-8",
+            PYTHONNOUSERSITE="1",
+            PYTHONDONTWRITEBYTECODE="1",
+            PYTHONVERBOSE="1",
+        )
+        with socket.socket() as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            sock.bind(("127.0.0.1", 0))
+            result = subprocess.run(
+                [str(exe), "--functions-app-directory", str(base),
+                 "--port", str(sock.getsockname()[1])],
+                cwd=base, env=env, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+                timeout=60,
+            )
+        if (result.returncode != 1
+                or f"# code object from {converter}" not in result.stdout.splitlines()
+                or "import 'azure_functions_runtime.bindings.nullable_converters'"
+                not in result.stdout
+                or "Python bridge configured." not in result.stdout
+                or "Error: connect to Functions Host" not in result.stdout):
+            raise RuntimeError(
+                f"Expected long-path import and then host connection failure "
+                f"(exit {result.returncode}, converter {converter}):\n{result.stdout}")
+        print(f"Imported {converter} ({path_length(converter)} characters); "
+              "only the expected Functions host connection failed.", flush=True)
+
+
 def validate_contents(root, version, os_name, architecture, grpc_build=None):
     root = Path(root).resolve()
     # pip's compiler console launcher is separate from grpc_tools/. It is a
@@ -170,7 +299,7 @@ def validate_interpreter(version, os_name, architecture):
                     "aarch64": "arm64"}.get(machine))
     if (actual_os, actual_arch) != (os_name, architecture):
         raise RuntimeError("Import validation requires matching target "
-                   "OS/architecture; "
+                           "OS/architecture; "
                            f"expected {os_name}/{architecture}, "
                            f"found {actual_os}/{actual_arch}")
 
@@ -211,10 +340,19 @@ def main():
                         required=True)
     parser.add_argument("--grpc-build")
     parser.add_argument("--check-imports", action="store_true")
+    parser.add_argument("--check-windows-manifest", action="store_true")
+    parser.add_argument("--check-long-path-startup", action="store_true")
     args = parser.parse_args()
     version = parse_python_version(args.python_version)
     validate_contents(args.root, version, args.os_name, args.architecture,
                       args.grpc_build)
+    if args.check_windows_manifest or args.check_long_path_startup:
+        if args.os_name != "WINDOWS" or version < (3, 15):
+            parser.error("Windows manifest checks require a Windows R2P2 payload")
+        verify_windows_long_path_manifest(Path(args.root) / "r2p2.exe")
+    if args.check_long_path_startup:
+        validate_interpreter(version, args.os_name, args.architecture)
+        verify_r2p2_long_path_startup(args.root)
     if args.check_imports:
         validate_interpreter(version, args.os_name, args.architecture)
         validate_imports(args.root, worker_package(version))

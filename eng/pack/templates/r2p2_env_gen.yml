@@ -118,9 +118,25 @@ steps:
     sourceFolder: '$(Build.SourcesDirectory)/workers/python/r2p2'
     contents: 'worker.py'
     targetFolder: '$(Build.ArtifactStagingDirectory)'
-- powershell: >-
-    python -I -S "$(Build.SourcesDirectory)/eng/pack/scripts/validate_worker_payload.py"
-    "$(Build.ArtifactStagingDirectory)"
-    --python-version '${{ parameters.pythonVersion }}'
-    --os ${{ parameters.osName }} --architecture ${{ parameters.architecture }}
-  displayName: 'Validate R2P2 artifact contents and binary'
+- powershell: |
+    $ErrorActionPreference = 'Stop'
+    $validatorArgs = @(
+      "$(Build.ArtifactStagingDirectory)",
+      "--python-version", "${{ parameters.pythonVersion }}",
+      "--os", "${{ parameters.osName }}",
+      "--architecture", "${{ parameters.architecture }}"
+    )
+    if ('${{ parameters.osName }}' -eq 'WINDOWS') {
+      $validatorArgs += '--check-windows-manifest'
+      if ('${{ parameters.architecture }}' -ne 'arm64') {
+        # The packaging VM can run x64/x86 workers, but not the ARM64 cross-build.
+        $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'
+        if ((Get-ItemPropertyValue $key LongPathsEnabled -ErrorAction SilentlyContinue) -ne 1) {
+          New-ItemProperty $key LongPathsEnabled -PropertyType DWord -Value 1 -Force | Out-Null
+        }
+        $validatorArgs += '--check-long-path-startup'
+      }
+    }
+    python -I -S "$(Build.SourcesDirectory)/eng/pack/scripts/validate_worker_payload.py" @validatorArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  displayName: 'Validate R2P2 artifact contents and Windows long-path support'

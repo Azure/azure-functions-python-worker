@@ -169,7 +169,7 @@ fn http_out_from_dict(py: Python<'_>, d: &Bound<'_, PyAny>) -> Result<RpcHttp> {
     })
 }
 
-/// Build the `RpcHttpCookie` list from the flat cookie dicts the bridge emits.
+/// Build the `RpcHttpCookie` list from the flat native and control-path dicts.
 ///
 /// The bridge (bridge.py `_flatten_cookies`) pre-computes every field as a plain
 /// primitive so the native path stays Python-protobuf-free: `same_site` is the

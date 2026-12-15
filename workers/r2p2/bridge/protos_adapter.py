@@ -497,18 +497,20 @@ class RpcHttpCookie:
         self.max_age = max_age
 
     def to_dict(self):
-        def _nd(x):
-            return x.to_dict() if x is not None else None
+        # Match the flat cookie fields emitted by the native bridge.
+        # Pinned runtimes can wrap an absent Domain as an empty string.
         return {
             "name": self.name or "",
             "value": self.value or "",
-            "domain": _nd(self.domain),
-            "path": _nd(self.path),
-            "expires": _nd(self.expires),
-            "secure": _nd(self.secure),
-            "http_only": _nd(self.http_only),
+            "domain": (self.domain.value or None
+                       if self.domain is not None else None),
+            "path": self.path.value if self.path is not None else "",
+            "expires": (self.expires.value.seconds
+                        if self.expires is not None else None),
+            "secure": self.secure is not None and self.secure.value,
+            "http_only": self.http_only is not None and self.http_only.value,
             "same_site": int(self.same_site),
-            "max_age": _nd(self.max_age),
+            "max_age": self.max_age.value if self.max_age is not None else None,
         }
 
 

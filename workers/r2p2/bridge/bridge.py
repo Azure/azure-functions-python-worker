@@ -839,8 +839,9 @@ def _flatten_cookies(cookies):
     without any Python protobuf on the native path.
 
     Mirrors the runtime's ``parse_to_rpc_http_cookie_list`` semantics: ``domain``
-    and ``path`` are always emitted (possibly empty), ``secure``/``http_only`` are
-    always booleans, ``same_site`` is pre-resolved to the RpcHttpCookie.SameSite
+    is None when absent or empty, ``path`` is always emitted (possibly empty),
+    ``secure``/``http_only`` are always booleans, ``same_site`` is pre-resolved
+    to the RpcHttpCookie.SameSite
     enum integer (None=0, Lax=1, Strict=2, 'none'->ExplicitNone=3), ``expires`` is
     epoch seconds (or None) and ``max_age`` is a float (or None).
     """
@@ -878,7 +879,7 @@ def _flatten_cookies(cookies):
             out.append({
                 'name': name,
                 'value': morsel.value,
-                'domain': morsel['domain'] or '',
+                'domain': morsel['domain'] or None,
                 'path': morsel['path'] or '',
                 'secure': bool(morsel['secure']),
                 'http_only': bool(morsel['httponly']),

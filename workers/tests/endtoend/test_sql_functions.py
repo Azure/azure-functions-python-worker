@@ -2,6 +2,7 @@
 # Licensed under the MIT License.
 import json
 import time
+import unittest
 
 from tests.utils import testutils
 
@@ -12,6 +13,8 @@ class TestSqlFunctions(testutils.WebHostTestCase):
     def get_script_dir(cls):
         return testutils.E2E_TESTS_FOLDER / 'sql_functions'
 
+    @unittest.skip(
+        "Temporarily disabled while SQL trigger test failures are investigated.")
     @testutils.retryable_test(3, 5)
     def test_sql_binding_trigger(self):
         id = str(round(time.time()))

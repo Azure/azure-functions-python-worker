@@ -12,7 +12,7 @@ app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 @app.service_bus_queue_output(
     arg_name="msg",
     connection="AzureWebJobsServiceBusSDKConnectionString",
-    queue_name="testqueue")
+    queue_name="testqueue-sdk")
 def put_message_sdk(req: func.HttpRequest, msg: func.Out[str]):
     msg.set(req.get_body().decode('utf-8'))
     return 'OK'
@@ -31,7 +31,7 @@ def get_servicebus_triggered_sdk(req: func.HttpRequest,
 @app.service_bus_queue_trigger(
     arg_name="msg",
     connection="AzureWebJobsServiceBusSDKConnectionString",
-    queue_name="testqueue")
+    queue_name="testqueue-sdk")
 @app.blob_output(arg_name="$return",
                  path="python-worker-tests/test-servicebus-sdk-triggered.txt",
                  connection="AzureWebJobsStorage")
@@ -56,7 +56,7 @@ def servicebus_trigger_sdk(msg: sb.ServiceBusReceivedMessage) -> str:
 @app.service_bus_queue_output(
     arg_name="msg",
     connection="AzureWebJobsServiceBusSDKConnectionString",
-    queue_name="testqueue")
+    queue_name="testqueue-sdk-deadletter")
 def put_message_sdk_deadletter(req: func.HttpRequest, msg: func.Out[str]):
     msg.set(req.get_body().decode('utf-8'))
     return 'OK'
@@ -75,7 +75,7 @@ def get_servicebus_triggered_sdk_deadletter(req: func.HttpRequest,
 @app.service_bus_queue_trigger(
     arg_name="msg",
     connection="AzureWebJobsServiceBusSDKConnectionString",
-    queue_name="testqueue")
+    queue_name="testqueue-sdk-deadletter")
 @app.blob_output(
     arg_name="$return",
     path="python-worker-tests/test-servicebus-sdk-triggered-deadletter.txt",

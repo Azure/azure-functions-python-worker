@@ -53,6 +53,12 @@ steps:
         COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
   - pwsh: |
       $root = $env:COLDSTART_ROOT
+      # Use the interpreter UsePythonVersion selected; PATH can contain several.
+      if (-not $env:pythonLocation) { throw 'UsePythonVersion did not set pythonLocation.' }
+      $python = Join-Path $env:pythonLocation 'bin/python'
+      if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+        throw "UsePythonVersion did not provide an interpreter at '$python'."
+      }
       $profile = @{}
       if ($env:COLDSTART_PROFILE -eq 'true') {
         $profile = @{ ProfileOnly = $true; PySpyExecutable = "$root/profiler/bin/py-spy" }
@@ -60,7 +66,7 @@ steps:
       & "$env:BUILD_SOURCESDIRECTORY/eng/scripts/coldstart/invoke-coldstart.ps1" `
         -HostExecutable "$root/host/Microsoft.Azure.WebJobs.Script.WebHost" `
         -WorkerRoot "$root/payload/worker" `
-        -PythonExecutable (Get-Command python -CommandType Application).Source `
+        -PythonExecutable $python `
         -PythonVersion $env:COLDSTART_VERSION -AppRoot "$root/payload/apps/$env:COLDSTART_APP" `
         -WorkDirectory "$root/sample" -InstanceId $env:COLDSTART_INSTANCE `
         -HostCommit (Get-Content -Raw "$env:PIPELINE_WORKSPACE/coldstart_host/host-commit.txt").Trim() `

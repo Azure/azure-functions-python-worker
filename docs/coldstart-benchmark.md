@@ -11,10 +11,11 @@ select **Run pipeline**, and choose a branch containing the pipeline.
 For a smoke run, set `pythonVersions` to `3.12` and `runInstances` to `1`.
 The YAML also schedules `dev` nightly at 05:00 UTC; CI and PR triggers are off.
 
-All jobs inherit `1es-pool-azfunc` with the Linux image
-`1es-ubuntu-24.04-min` from `eng/ci/coldstart.yml`. Verify that the pipeline
-is authorized to use the pool before relying on the schedule. Results report
-the configured image; account for image differences when comparing timings.
+Benchmark jobs inherit `1es-pool-azfunc` with the Linux image
+`1es-ubuntu-24.04-min` from `eng/ci/coldstart.yml`. The 1ES SDL source analysis
+stage uses `1es-windows-2022` in the same pool. Verify that the pipeline is
+authorized to use the pool before relying on the schedule. Results report
+the benchmark image; account for image differences when comparing timings.
 
 ## Parameters
 

@@ -58,6 +58,11 @@ extends:
       name: 1es-pool-azfunc
       image: ${{ variables.coldstartAgentImage }}
       os: linux
+    sdl:
+      sourceAnalysisPool:
+        name: 1es-pool-azfunc
+        image: 1es-windows-2022
+        os: windows
     settings:
       clean: all
     stages:

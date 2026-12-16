@@ -50,8 +50,8 @@ extends:
   template: v1/1ES.Unofficial.PipelineTemplate.yml@1es
   parameters:
     pool:
-      name: 1es-pool-azfunc-benchmarking
-      image: 1es-windows-2022-benchmark-runner-vanilla
+      name: 1es-pool-azfunc
+      image: 1es-windows-2022
       os: windows
     settings:
       clean: all
@@ -62,8 +62,8 @@ extends:
           - job: ValidateColdstart
             displayName: Validate benchmark parameters
             pool:
-              name: 1es-pool-azfunc-benchmarking
-              image: 1es-ubuntu-22.04-benchmark-runner-vanilla
+              name: 1es-pool-azfunc
+              image: 1es-ubuntu-24.04-min
               os: linux
             steps:
               - checkout: self

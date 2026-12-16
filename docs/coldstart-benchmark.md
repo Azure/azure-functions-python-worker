@@ -30,6 +30,8 @@ the benchmark image; account for image differences when comparing timings.
   benchmark on the supported worker models.
 - `useAuthenticatedFeed`: use `public/upstream-public` by default. Switch
   it off to use the approved PyPI proxy when feed authentication is unavailable.
+  Every job configures the index before `UsePythonVersion`, because installing
+  an uncached interpreter upgrades pip and agents cannot reach `pypi.org`.
 - `collectPyTrace`: off by default. Profiles instance `1` of each selected
   version/app in a separate job, even if sample `1` isn't in `runInstances`.
   The agent must permit py-spy to attach to the actual worker. An attach or

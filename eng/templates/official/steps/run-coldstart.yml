@@ -12,6 +12,9 @@ parameters:
 
 steps:
   - checkout: self
+  - template: configure-coldstart-pip.yml
+    parameters:
+      useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
   - task: UsePythonVersion@0
     inputs:
       versionSpec: $(coldstartPythonVersion)
@@ -41,11 +44,6 @@ steps:
       COLDSTART_VERSION: ${{ parameters.pythonVersion }}
       COLDSTART_APP: ${{ parameters.app }}
   - ${{ if parameters.profileOnly }}:
-    - ${{ if parameters.useAuthenticatedFeed }}:
-      - task: PipAuthenticate@1
-        inputs:
-          artifactFeeds: public/upstream-public
-          onlyAddExtraIndex: false
     - bash: |
         set -euo pipefail
         python -m venv "$COLDSTART_ROOT/profiler"
@@ -53,8 +51,6 @@ steps:
       displayName: Install pinned Python profiler
       env:
         COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
-        ${{ if not(parameters.useAuthenticatedFeed) }}:
-          PIP_INDEX_URL: https://packagefeedproxy.microsoft.io/pypi/simple
   - pwsh: |
       $root = $env:COLDSTART_ROOT
       $profile = @{}

@@ -3,6 +3,9 @@ parameters:
     type: string
   - name: app
     type: string
+  - name: useAuthenticatedFeed
+    type: boolean
+    default: true
 
 jobs:
   - job: Persist_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
@@ -14,6 +17,9 @@ jobs:
       - checkout: self
       - download: current
         artifact: coldstart_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+      - template: ../steps/configure-coldstart-pip.yml
+        parameters:
+          useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
       - task: UsePythonVersion@0
         inputs:
           versionSpec: '3.12'

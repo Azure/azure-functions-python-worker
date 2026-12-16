@@ -73,6 +73,9 @@ extends:
             displayName: Validate benchmark parameters
             steps:
               - checkout: self
+              - template: /eng/templates/official/steps/configure-coldstart-pip.yml@self
+                parameters:
+                  useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
               - task: UsePythonVersion@0
                 inputs:
                   versionSpec: '3.12'
@@ -116,6 +119,7 @@ extends:
                       pythonVersion: ${{ version }}
                       app: ${{ app }}
                       instance: ${{ instance }}
+                      useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
       - stage: Process
         displayName: Publish cold-start results
         dependsOn:
@@ -136,6 +140,7 @@ extends:
                     pythonVersion: ${{ version }}
                     app: ${{ app }}
                     runInstances: ${{ parameters.runInstances }}
+                    useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
       - ${{ if and(parameters.collectPyTrace, parameters.includeHelloHttp) }}:
         - stage: Profile
           displayName: Collect independent instance-1 profiles
@@ -167,3 +172,4 @@ extends:
                     parameters:
                       pythonVersion: ${{ version }}
                       app: ${{ app }}
+                      useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}

@@ -7,10 +7,6 @@ parameters:
 jobs:
   - job: Persist_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
     displayName: Persist Python ${{ parameters.pythonVersion }} ${{ parameters.app }}
-    pool:
-      name: 1es-pool-azfunc-benchmarking
-      image: 1es-ubuntu-22.04-benchmark-runner-vanilla
-      os: linux
     variables:
       processingStatus: $[stageDependencies.Process.Process_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.result]
     condition: eq(variables['processingStatus'], 'Succeeded')

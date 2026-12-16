@@ -83,7 +83,7 @@ steps:
       COLDSTART_APP: ${{ parameters.app }}
       COLDSTART_INSTANCE: ${{ parameters.instance }}
       COLDSTART_PROFILE: ${{ parameters.profileOnly }}
-      COLDSTART_AGENT_IMAGE: 1es-ubuntu-22.04-benchmark-runner-vanilla
+      COLDSTART_AGENT_IMAGE: $(coldstartAgentImage)
   - pwsh: |
       $work = "$env:COLDSTART_ROOT/sample"
       $status = 0

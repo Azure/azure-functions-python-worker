@@ -35,6 +35,11 @@ parameters:
     type: boolean
     default: true
 
+variables:
+  - name: coldstartAgentImage
+    value: 1es-ubuntu-24.04-min
+    readonly: true
+
 resources:
   repositories:
     - repository: 1es
@@ -51,8 +56,8 @@ extends:
   parameters:
     pool:
       name: 1es-pool-azfunc
-      image: 1es-windows-2022
-      os: windows
+      image: ${{ variables.coldstartAgentImage }}
+      os: linux
     settings:
       clean: all
     stages:
@@ -61,10 +66,6 @@ extends:
         jobs:
           - job: ValidateColdstart
             displayName: Validate benchmark parameters
-            pool:
-              name: 1es-pool-azfunc
-              image: 1es-ubuntu-24.04-min
-              os: linux
             steps:
               - checkout: self
               - task: UsePythonVersion@0

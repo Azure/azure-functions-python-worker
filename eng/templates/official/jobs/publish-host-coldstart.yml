@@ -7,10 +7,6 @@ jobs:
     displayName: Publish Linux Host
     dependsOn: ValidateColdstart
     timeoutInMinutes: 180
-    pool:
-      name: 1es-pool-azfunc-benchmarking
-      image: 1es-ubuntu-22.04-benchmark-runner-vanilla
-      os: linux
     templateContext:
       outputParentDirectory: $(Build.ArtifactStagingDirectory)
       outputs:

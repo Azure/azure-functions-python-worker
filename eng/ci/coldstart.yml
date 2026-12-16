@@ -51,8 +51,8 @@ extends:
   parameters:
     pool:
       name: 1es-pool-azfunc-benchmarking
-      image: 1es-ubuntu-22.04-benchmark-runner-vanilla
-      os: linux
+      image: 1es-windows-2022-benchmark-runner-vanilla
+      os: windows
     settings:
       clean: all
     stages:

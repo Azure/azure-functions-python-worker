@@ -10,6 +10,9 @@ param(
     [Parameter(Mandatory)][string]$PythonExecutable,
     [Parameter(Mandatory)][ValidatePattern('^3\.\d+(?:\.\d+(?:[a-z]+\d+)?)?$')][string]$PythonVersion,
     [Parameter(Mandatory)][string]$AppRoot,
+    # Python workers load app packages from this fixed App Service path. It
+    # must be an empty directory; the app is copied in after placeholder warmup.
+    [string]$SiteRoot = '/home/site/wwwroot',
     [Parameter(Mandatory)][string]$WorkDirectory,
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')][string]$InstanceId,
     [ValidatePattern('^/api/[A-Za-z0-9][A-Za-z0-9_/-]*$')][string]$HelloPath = '/api/Hello',
@@ -63,9 +66,13 @@ try {
     $AppRoot = Get-ColdstartPath $AppRoot -Directory
     $null = Get-ColdstartPath (Join-Path $WorkerRoot 'worker.config.json')
     $null = Get-ColdstartPath (Join-Path $AppRoot 'host.json')
+    $SiteRoot = Get-ColdstartPath $SiteRoot -Directory
+    if ([IO.Directory]::GetFileSystemEntries($SiteRoot).Length -ne 0) {
+        Stop-ColdstartSample 'The site root must be an empty directory dedicated to this sample.'
+    }
     $minorVersion = ($PythonVersion.Split('.')[0..1] -join '.')
     $workerPath = Get-ColdstartPath (Join-Path $WorkerRoot "$minorVersion/LINUX/X64/worker.py")
-    $assignmentEnvironment = New-ColdstartAssignmentEnvironment $AppRoot $AssignmentEnvironmentJson
+    $assignmentEnvironment = New-ColdstartAssignmentEnvironment $SiteRoot $AssignmentEnvironmentJson
 
     $stage = 'Python selection'
     $budget = [Math]::Min(10, (Get-ColdstartRemaining $clock $OverallTimeoutSeconds))
@@ -107,7 +114,7 @@ try {
     } | ConvertTo-Json -Depth 4 -Compress
     $encryptedContext = Protect-ColdstartAssignmentContext $context $key
     $body = @{ encryptedContext = $encryptedContext } | ConvertTo-Json -Compress
-    $startEnvironment = New-ColdstartHostEnvironment $work $AppRoot $WorkerRoot $PythonExecutable `
+    $startEnvironment = New-ColdstartHostEnvironment $work $SiteRoot $WorkerRoot $PythonExecutable `
         $minorVersion $interpreter $InstanceId $keyHex
     $supervisor = Start-ColdstartHelper $PythonExecutable launch @{
         workDirectory = $work
@@ -153,6 +160,12 @@ try {
         $profile = Start-ColdstartProfile $PySpyExecutable $warmed.pid $work $ProfileDurationSeconds
         Wait-ColdstartProfileAttach $profile $clock ([Math]::Min($OverallTimeoutSeconds, $clock.Elapsed.TotalSeconds + 10))
     }
+
+    $stage = 'app content mount'
+    # Like the platform content mount, app files appear only after warmup, so
+    # the placeholder worker cannot import app packages.
+    & cp -a -- "$AppRoot/." $SiteRoot
+    if ($LASTEXITCODE -ne 0) { Stop-ColdstartSample 'Copying the app into the site root failed.' }
 
     $stage = 'assignment'
     $budget = [Math]::Min($RequestTimeoutSeconds, (Get-ColdstartRemaining $clock $OverallTimeoutSeconds))

@@ -3,8 +3,10 @@
 """Validate cold-start job fan-out inputs."""
 
 import importlib.util
+import os
 from pathlib import Path
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -35,6 +37,13 @@ class ColdstartParameterTests(unittest.TestCase):
             with self.subTest(ref=ref, flags=flags):
                 with self.assertRaises(ValueError):
                     parameters.validate("3.12", "1", ref, flags)
+
+    def test_main_accepts_streaming_only(self):
+        env = {"COLDSTART_PYTHON_VERSIONS": "3.12", "COLDSTART_RUN_INSTANCES": "1",
+               "COLDSTART_HOST_REF": "dev", "COLDSTART_INCLUDE_HELLOHTTP": "False",
+               "COLDSTART_INCLUDE_HELLOHTTPSTREAM": "True"}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(parameters.main(), 0)
 
 
 if __name__ == "__main__":

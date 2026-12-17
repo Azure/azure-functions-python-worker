@@ -29,8 +29,6 @@ def validate(python_versions, instances, host_ref, app_flags):
 
 def main():
     try:
-        if os.environ.get("COLDSTART_INCLUDE_HELLOHTTPSTREAM", "").lower() == "true":
-            raise ValueError("HelloHttpStream is not yet validated for this benchmark")
         validate(
             os.environ.get("COLDSTART_PYTHON_VERSIONS", ""),
             os.environ.get("COLDSTART_RUN_INSTANCES", ""),

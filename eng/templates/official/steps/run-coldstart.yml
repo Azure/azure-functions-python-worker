@@ -39,6 +39,9 @@ steps:
       tar -xzf "$PIPELINE_WORKSPACE/$COLDSTART_PAYLOAD/payload.tar.gz" -C "$COLDSTART_ROOT/payload"
       python "$BUILD_SOURCESDIRECTORY/eng/scripts/coldstart/verify_payload.py" \
         "$COLDSTART_ROOT/payload" "$COLDSTART_VERSION" "$COLDSTART_APP" "$BUILD_SOURCEVERSION"
+      # Python workers read app packages from this fixed App Service path.
+      sudo rm -rf /home/site/wwwroot
+      sudo install -d -o "$(id -u)" -g "$(id -g)" /home/site/wwwroot
     displayName: Extract and verify the benchmark artifacts
     env:
       COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
@@ -64,11 +67,14 @@ steps:
       if ($env:COLDSTART_PROFILE -eq 'true') {
         $profile = @{ ProfileOnly = $true; PySpyExecutable = "$root/profiler/bin/py-spy" }
       }
+      # HTTP streaming requires worker init indexing during specialization.
+      $assignment = if ($env:COLDSTART_APP -eq 'HelloHttpStream') { '{"PYTHON_ENABLE_INIT_INDEXING":"1"}' } else { '{}' }
       & "$env:BUILD_SOURCESDIRECTORY/eng/scripts/coldstart/invoke-coldstart.ps1" `
         -HostExecutable "$root/host/Microsoft.Azure.WebJobs.Script.WebHost" `
         -WorkerRoot "$root/payload/worker" `
         -PythonExecutable $python `
         -PythonVersion $env:COLDSTART_VERSION -AppRoot "$root/payload/apps/$env:COLDSTART_APP" `
+        -AssignmentEnvironmentJson $assignment `
         -WorkDirectory "$root/sample" -InstanceId $env:COLDSTART_INSTANCE `
         -HostCommit (Get-Content -Raw "$env:PIPELINE_WORKSPACE/coldstart_host/host-commit.txt").Trim() `
         -WorkerCommit $env:BUILD_SOURCEVERSION -AgentImage $env:COLDSTART_AGENT_IMAGE @profile
@@ -95,6 +101,7 @@ steps:
           python "$env:BUILD_SOURCESDIRECTORY/eng/scripts/coldstart/coldstart_host.py" cleanup
         $status = $LASTEXITCODE
       }
+      & sudo rm -rf /home/site/wwwroot
       foreach ($file in 'host.stdout.log', 'host.stderr.log') {
         if (Test-Path -LiteralPath "$work/$file") {
           Get-Content -LiteralPath "$work/$file" | ForEach-Object {

@@ -105,14 +105,14 @@ extends:
         dependsOn: Build
         condition: and(not(canceled()), eq(dependencies.Build.result, 'Succeeded'))
         jobs:
-          - ${{ if not(parameters.includeHelloHttp) }}:
+          - ${{ if not(or(parameters.includeHelloHttp, parameters.includeHelloHttpStream)) }}:
             - job: NoRunApps
               condition: eq(1, 0)
               steps:
                 - checkout: none
           - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
-            - ${{ each app in split('HelloHttp', ',') }}:
-              - ${{ if and(eq(app, 'HelloHttp'), parameters.includeHelloHttp) }}:
+            - ${{ each app in split('HelloHttp,HelloHttpStream', ',') }}:
+              - ${{ if or(and(eq(app, 'HelloHttp'), parameters.includeHelloHttp), and(eq(app, 'HelloHttpStream'), parameters.includeHelloHttpStream)) }}:
                 - ${{ each instance in split(replace(parameters.runInstances, ' ', ''), ',') }}:
                   - template: /eng/templates/official/jobs/run-coldstart.yml@self
                     parameters:
@@ -127,21 +127,21 @@ extends:
           - Run
         condition: and(not(canceled()), eq(dependencies.Build.result, 'Succeeded'))
         jobs:
-          - ${{ if not(parameters.includeHelloHttp) }}:
+          - ${{ if not(or(parameters.includeHelloHttp, parameters.includeHelloHttpStream)) }}:
             - job: NoProcessApps
               condition: eq(1, 0)
               steps:
                 - checkout: none
           - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
-            - ${{ each app in split('HelloHttp', ',') }}:
-              - ${{ if and(eq(app, 'HelloHttp'), parameters.includeHelloHttp) }}:
+            - ${{ each app in split('HelloHttp,HelloHttpStream', ',') }}:
+              - ${{ if or(and(eq(app, 'HelloHttp'), parameters.includeHelloHttp), and(eq(app, 'HelloHttpStream'), parameters.includeHelloHttpStream)) }}:
                 - template: /eng/templates/official/jobs/process-coldstart.yml@self
                   parameters:
                     pythonVersion: ${{ version }}
                     app: ${{ app }}
                     runInstances: ${{ parameters.runInstances }}
                     useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
-      - ${{ if and(parameters.collectPyTrace, parameters.includeHelloHttp) }}:
+      - ${{ if and(parameters.collectPyTrace, or(parameters.includeHelloHttp, parameters.includeHelloHttpStream)) }}:
         - stage: Profile
           displayName: Collect independent instance-1 profiles
           dependsOn:
@@ -150,8 +150,8 @@ extends:
           condition: and(not(canceled()), eq(dependencies.Build.result, 'Succeeded'))
           jobs:
             - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
-              - ${{ each app in split('HelloHttp', ',') }}:
-                - ${{ if and(eq(app, 'HelloHttp'), parameters.includeHelloHttp) }}:
+              - ${{ each app in split('HelloHttp,HelloHttpStream', ',') }}:
+                - ${{ if or(and(eq(app, 'HelloHttp'), parameters.includeHelloHttp), and(eq(app, 'HelloHttpStream'), parameters.includeHelloHttpStream)) }}:
                   - template: /eng/templates/official/jobs/run-coldstart.yml@self
                     parameters:
                       pythonVersion: ${{ version }}
@@ -159,15 +159,15 @@ extends:
                       instance: '1'
                       profileOnly: true
                       useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
-      - ${{ if and(parameters.persistSql, parameters.includeHelloHttp) }}:
+      - ${{ if and(parameters.persistSql, or(parameters.includeHelloHttp, parameters.includeHelloHttpStream)) }}:
         - stage: Persist
           displayName: Optionally persist published results
           dependsOn: Process
           condition: and(not(canceled()), in(dependencies.Process.result, 'Succeeded', 'SucceededWithIssues', 'Failed'))
           jobs:
             - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
-              - ${{ each app in split('HelloHttp', ',') }}:
-                - ${{ if and(eq(app, 'HelloHttp'), parameters.includeHelloHttp) }}:
+              - ${{ each app in split('HelloHttp,HelloHttpStream', ',') }}:
+                - ${{ if or(and(eq(app, 'HelloHttp'), parameters.includeHelloHttp), and(eq(app, 'HelloHttpStream'), parameters.includeHelloHttpStream)) }}:
                   - template: /eng/templates/official/jobs/persist-coldstart.yml@self
                     parameters:
                       pythonVersion: ${{ version }}

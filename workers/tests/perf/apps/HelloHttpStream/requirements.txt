@@ -1,0 +1,8 @@
+azure-functions==1.27.0b1; python_version < "3.13"
+azure-functions==2.4.0; python_version >= "3.13"
+azurefunctions-extensions-base==1.2.0
+azurefunctions-extensions-http-fastapi==1.0.1
+fastapi==0.165.0
+starlette==1.10.0
+pydantic==2.14.4
+uvicorn==0.54.0

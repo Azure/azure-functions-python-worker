@@ -312,10 +312,13 @@ def exercise_sample(tmp_path, mode, *options):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     work = tmp_path / "sample"
+    site = tmp_path / "site"
+    site.mkdir()
     args = [
         PWSH, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(SCRIPTS / "invoke-coldstart.ps1"),
         "-HostExecutable", str(exe), "-WorkerRoot", str(workers), "-PythonExecutable", sys.executable,
-        "-PythonVersion", platform.python_version(), "-AppRoot", str(app), "-WorkDirectory", str(work),
+        "-PythonVersion", platform.python_version(), "-AppRoot", str(app), "-SiteRoot", str(site),
+        "-WorkDirectory", str(work),
         "-InstanceId", "1", "-Port", str(port), "-WarmupTimeoutSeconds", "5", "-RequestTimeoutSeconds", "1",
         "-OverallTimeoutSeconds", "22", "-AssignmentEnvironmentJson", '{"PYTHON_ENABLE_INIT_INDEXING":"1"}',
     ]
@@ -353,6 +356,7 @@ def test_linux_sample_outputs_match_exact_decimal_sum(tmp_path, mode):
     assert metadata["agentImage"] == outputs["agentImage"] and metadata["cpuCount"] == int(outputs["cpuCount"])
     assert metadata["workerChannelId"] == CHANNEL and metadata["workerPid"] == int((work / "worker.pid").read_text())
     assert metadata["hostPid"] == int((work / "host.pid").read_text())
+    assert (tmp_path / "site" / "host.json").read_text() == "{}"
     assert (work / "host.stderr.log").is_file()
     logs = (work / "host.stdout.log").read_text()
     assert "secret test fixture key [REDACTED]" in logs

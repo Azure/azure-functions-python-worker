@@ -26,8 +26,9 @@ the benchmark image; account for image differences when comparing timings.
 - `runInstances`: distinct positive sample IDs, comma-separated; defaults
   to `1` through `20`. Each version/app/sample gets its own job.
 - `includeHelloHttp`: anonymous v2 GET/POST app, enabled by default.
-  `includeHelloHttpStream` must remain off until streaming works through the
-  benchmark on the supported worker models.
+- `includeHelloHttpStream`: off by default. Adds an anonymous FastAPI
+  `StreamingResponse` app (`azurefunctions-extensions-http-fastapi`). Its
+  assignment enables `PYTHON_ENABLE_INIT_INDEXING`, which HTTP streaming needs.
 - `useAuthenticatedFeed`: use `public/upstream-public` by default. Switch
   it off to use the approved PyPI proxy when feed authentication is unavailable.
   Every job configures the index before `UsePythonVersion`, because installing
@@ -43,6 +44,12 @@ the benchmark image; account for image differences when comparing timings.
 The anonymous apps use file-backed Host secrets and do not require external
 storage for the verified Linux placeholder scenario. Each job creates and
 masks a fresh assignment encryption key; do not configure one as a variable.
+
+As on the platform, workers load app packages from the fixed path
+`/home/site/wwwroot/.python_packages`. Each sample job creates an empty
+`/home/site/wwwroot` with `sudo` and copies the app into it after placeholder
+warmup and before assignment, simulating the content mount. For local runs,
+pass `-SiteRoot` an empty directory or empty `/home/site/wwwroot` first.
 
 ## Interpret the results
 

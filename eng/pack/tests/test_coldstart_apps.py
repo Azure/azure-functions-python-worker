@@ -2,6 +2,7 @@
 # Licensed under the MIT License.
 """Exercise the benchmark apps against the selected Python Functions SDK."""
 
+import asyncio
 import importlib.util
 import json
 from pathlib import Path
@@ -47,6 +48,27 @@ class ColdstartAppTests(unittest.TestCase):
         self.assertEqual(trigger["route"], "Hello")
         self.assertEqual({method.lower() for method in trigger["methods"]}, {"get", "post"})
         self.assert_response(module.hello)
+
+    def test_streaming_anonymous_get_and_post(self):
+        try:
+            import azurefunctions.extensions.http.fastapi  # noqa: F401
+        except ImportError as exc:
+            raise unittest.SkipTest("http-fastapi extension is not installed") from exc
+        module = load_module("coldstart_hello_stream",
+                             APPS / "HelloHttpStream" / "function_app.py")
+        functions = module.app.get_functions()
+        self.assertEqual(len(functions), 1)
+        bindings = json.loads(functions[0].get_function_json())["bindings"]
+        trigger = next(binding for binding in bindings if binding["type"] == "httpTrigger")
+        self.assertEqual(trigger["authLevel"].lower(), "anonymous")
+        self.assertEqual(trigger["route"], "Hello")
+        self.assertEqual({method.lower() for method in trigger["methods"]}, {"get", "post"})
+
+        async def body():
+            response = await module.hello(None)
+            return b"".join([chunk async for chunk in response.body_iterator])
+
+        self.assertEqual(asyncio.run(body()), b"Hello, World!")
 
 
 if __name__ == "__main__":

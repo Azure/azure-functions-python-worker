@@ -63,7 +63,8 @@ pass `-SiteRoot` an empty directory or empty `/home/site/wwwroot` first.
 
 All timings are in milliseconds. Results require positive evidence that the
 warmed worker handled the first request. Missing, failed, or unverified
-samples fail their version/app group rather than contributing zeroes.
+samples fail their version/app group rather than contributing zeroes; the
+group's summary is then marked FAILED and lists each invalid sample.
 
 Look for `coldstart_py<major>_<minor>_<app>` and the run summary for raw
 samples, independent nearest-rank P50/P75/P99 values, and provenance.

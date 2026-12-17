@@ -3,6 +3,7 @@
 """Contract tests for cold-start percentile calculation and aggregation."""
 
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -302,7 +303,7 @@ class TestAggregate(unittest.TestCase):
 
 
 class TestPipelineSample(unittest.TestCase):
-    def test_cli_publishes_artifact_and_summary_only_for_complete_group(self):
+    def test_cli_publishes_artifact_only_for_complete_group(self):
         env = {
             "COLDSTART_1_JOB_STATUS": "Succeeded", "COLDSTART_1_COLD": "2",
             "COLDSTART_1_ASSIGN": "3", "COLDSTART_1_TOTAL": "5",
@@ -317,8 +318,14 @@ class TestPipelineSample(unittest.TestCase):
                 "--python-version", "3.12", "--app", "HelloHttp",
                 "--output", str(output), "--summary", str(summary),
             ]
-            self.assertEqual(process.main([*args, "--instances", "1,2"]), 1)
-            self.assertFalse(output.exists() or summary.exists())
+            with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                self.assertEqual(process.main([*args, "--instances", "1,2,3"]), 1)
+            self.assertFalse(output.exists())
+            text = summary.read_text(encoding="utf-8")
+            self.assertIn("HelloHttp (Python 3.12) - FAILED", text)
+            self.assertIn("- invalid sample 2: sample 2 is missing JOB_STATUS", text)
+            self.assertIn("- invalid sample 3: sample 3 is missing JOB_STATUS", text)
+            self.assertIn("task.addattachment type=Distributedtask.Core.Summary", stdout.getvalue())
             self.assertEqual(process.main([*args, "--instances", "1"]), 0)
             result = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(result["hostCommit"], "host-commit")
@@ -327,6 +334,11 @@ class TestPipelineSample(unittest.TestCase):
             for value in ("## First GET", "## Assignment", "## Assignment plus first GET",
                           "Instance 1: first GET 2.000 ms"):
                 self.assertIn(value, text)
+            # A later failure must not leave the earlier results JSON behind.
+            with patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(process.main([*args, "--instances", "1,2"]), 1)
+            self.assertFalse(output.exists())
+            self.assertEqual(list(Path(directory).glob("*.partial")), [])
 
     def test_requires_a_successful_job_even_if_it_emitted_metrics(self):
         prefix = "COLDSTART_1_"

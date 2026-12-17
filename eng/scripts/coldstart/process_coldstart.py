@@ -164,6 +164,23 @@ def render_summary(result):
     return "\n".join(lines) + "\n"
 
 
+def render_failure_summary(python_version, app, errors):
+    lines = [
+        f"# Python cold start: {app} (Python {python_version}) - FAILED",
+        "",
+        "No results were published for this group. Inspect the failed Measure",
+        "jobs' Host logs in their cleanup step.",
+        "",
+        f"- Build: {os.environ.get('BUILD_BUILDNUMBER', '')} "
+        f"(ID {os.environ.get('BUILD_BUILDID', '')})",
+        "",
+        "## Errors",
+        "",
+    ]
+    lines.extend(f"- {error}" for error in errors)
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--instances", required=True, help="comma-separated sample IDs")
@@ -176,7 +193,14 @@ def main(argv=None):
 
     try:
         instances = [int(value) for value in args.instances.split(",")]
-        samples = [_read_sample(instance, os.environ) for instance in instances]
+        samples, errors = [], []
+        for instance in instances:
+            try:
+                samples.append(_read_sample(instance, os.environ))
+            except ValueError as exc:
+                errors.append(str(exc))
+        if errors:
+            raise ValueError("; ".join(errors))
         host_commit = (
             args.host_commit_file.read_text(encoding="utf-8").strip()
             if args.host_commit_file else os.environ.get("COLDSTART_HOST_COMMIT", "")
@@ -194,16 +218,39 @@ def main(argv=None):
         result = aggregate(instances, samples, metadata)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.summary.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         args.summary.write_text(render_summary(result), encoding="utf-8")
+        # Publish the results JSON last and atomically, so a failure never
+        # leaves a partial or stale file for the artifact upload.
+        partial = args.output.with_name(args.output.name + ".partial")
+        partial.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        os.replace(partial, args.output)
     except (OSError, ValueError) as exc:
         print(f"Cold-start result processing failed: {exc}", file=sys.stderr)
+        for path in (args.output, args.output.with_name(args.output.name + ".partial")):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        # Still surface the failure in the run's Extensions tab; no results JSON
+        # remains, so nothing downstream can aggregate a partial group.
+        try:
+            args.summary.parent.mkdir(parents=True, exist_ok=True)
+            args.summary.write_text(
+                render_failure_summary(args.python_version, args.app, str(exc).split("; ")),
+                encoding="utf-8")
+            _attach_summary(args)
+        except OSError:
+            pass
         return 1
 
     print(f"Results: {args.output}")
+    _attach_summary(args)
+    return 0
+
+
+def _attach_summary(args):
     print(f"##vso[task.addattachment type=Distributedtask.Core.Summary;"
           f"name=Python cold start {args.python_version} {args.app};]{args.summary}")
-    return 0
 
 
 if __name__ == "__main__":

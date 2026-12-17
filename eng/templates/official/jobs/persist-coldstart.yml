@@ -17,6 +17,7 @@ jobs:
       - checkout: self
       - download: current
         artifact: coldstart_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+        displayName: Download cold-start benchmark results
       - template: ../steps/configure-coldstart-pip.yml
         parameters:
           useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}

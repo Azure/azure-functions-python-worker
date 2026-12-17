@@ -21,8 +21,8 @@ the benchmark image; account for image differences when comparing timings.
 
 - `hostRepoRef`: Host branch, tag, or commit; defaults to `dev`. Results
   record the exact checked-out Host SHA and the worker commit.
-- `pythonVersions`: comma-separated versions; defaults to `3.12,3.13,3.14`.
-  Select `3.15` explicitly to benchmark R2P2.
+- `pythonVersions`: comma-separated versions; defaults to `3.12,3.14,3.15`.
+  Python `3.15` benchmarks R2P2. Python `3.13` can still be selected manually.
 - `runInstances`: distinct positive sample IDs, comma-separated; defaults
   to `1` through `20`. Each version/app/sample gets its own job.
 - `includeHelloHttp`: anonymous v2 GET/POST app, enabled by default.

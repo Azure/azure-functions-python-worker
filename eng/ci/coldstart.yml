@@ -12,7 +12,7 @@ schedules:
 parameters:
   - name: pythonVersions
     type: string
-    default: '3.12,3.13,3.14'
+    default: '3.12,3.14,3.15'
   - name: includeHelloHttp
     type: boolean
     default: true

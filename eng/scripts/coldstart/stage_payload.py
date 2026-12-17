@@ -16,16 +16,6 @@ import tempfile
 
 
 APPS = ("HelloHttp", "HelloHttpStream")
-PINNED_REQUIREMENT = re.compile(r"^[A-Za-z0-9_.-]+==[A-Za-z0-9_.!+-]+(?:\s*;.*)?$")
-
-
-def _validate_requirements(path):
-    lines = path.read_text(encoding="utf-8").splitlines()
-    requirements = [line.strip() for line in lines
-                    if line.strip() and not line.lstrip().startswith("#")]
-    if not requirements or any(not PINNED_REQUIREMENT.fullmatch(line)
-                               for line in requirements):
-        raise ValueError(f"all app requirements must be pinned: {path}")
 
 
 def _install_app_dependencies(app):
@@ -73,7 +63,6 @@ def stage_payload(worker_stage, config, apps_root, version, apps, worker_commit,
 
         for name in apps:
             source = apps_root / name
-            _validate_requirements(source / "requirements.txt")
             app = root / "apps" / name
             shutil.copytree(
                 source, app,

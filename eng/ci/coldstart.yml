@@ -28,9 +28,6 @@ parameters:
   - name: collectPyTrace
     type: boolean
     default: false
-  - name: persistSql
-    type: boolean
-    default: false
   - name: useAuthenticatedFeed
     type: boolean
     default: true
@@ -156,18 +153,4 @@ extends:
                       pythonVersion: ${{ version }}
                       app: ${{ app }}
                       profileOnly: true
-                      useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
-      - ${{ if and(parameters.persistSql, or(parameters.includeHelloHttp, parameters.includeHelloHttpStream)) }}:
-        - stage: Persist
-          displayName: Optionally persist published results
-          dependsOn: Process
-          condition: and(not(canceled()), in(dependencies.Process.result, 'Succeeded', 'SucceededWithIssues', 'Failed'))
-          jobs:
-            - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
-              - ${{ each app in split('HelloHttp,HelloHttpStream', ',') }}:
-                - ${{ if or(and(eq(app, 'HelloHttp'), parameters.includeHelloHttp), and(eq(app, 'HelloHttpStream'), parameters.includeHelloHttpStream)) }}:
-                  - template: /eng/templates/official/jobs/persist-coldstart.yml@self
-                    parameters:
-                      pythonVersion: ${{ version }}
-                      app: ${{ app }}
                       useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}

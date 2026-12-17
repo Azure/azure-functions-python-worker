@@ -53,12 +53,11 @@ steps:
         COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
   - pwsh: |
       $root = $env:COLDSTART_ROOT
-      # Use the interpreter UsePythonVersion selected; PATH can contain several.
-      if (-not $env:pythonLocation) { throw 'UsePythonVersion did not set pythonLocation.' }
-      $python = Join-Path $env:pythonLocation 'bin/python'
-      if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
-        throw "UsePythonVersion did not provide an interpreter at '$python'."
-      }
+      # UsePythonVersion prepends its interpreter to PATH, which can also hold
+      # other pythons; take the first. The script verifies it is the requested
+      # Linux x64 CPython version.
+      $python = (Get-Command python -CommandType Application | Select-Object -First 1).Source
+      if (-not $python) { throw 'No python executable found on PATH.' }
       $profile = @{}
       if ($env:COLDSTART_PROFILE -eq 'true') {
         $profile = @{ ProfileOnly = $true; PySpyExecutable = "$root/profiler/bin/py-spy" }

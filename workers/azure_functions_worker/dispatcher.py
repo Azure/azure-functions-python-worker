@@ -693,9 +693,6 @@ class Dispatcher(metaclass=DispatcherMeta):
                     f'function {fi.name!r} without a $return binding'
                     'returned a non-None value')
 
-            if http_v2_enabled:
-                http_coordinator.set_http_response(invocation_id, call_result)
-
             output_data = []
             cache_enabled = self._function_data_cache_enabled
             if fi.output_types:
@@ -723,7 +720,7 @@ class Dispatcher(metaclass=DispatcherMeta):
 
             # Actively flush customer print() function to console
             sys.stdout.flush()
-            return protos.StreamingMessage(
+            response = protos.StreamingMessage(
                 request_id=self.request_id,
                 invocation_response=protos.InvocationResponse(
                     invocation_id=invocation_id,
@@ -731,6 +728,9 @@ class Dispatcher(metaclass=DispatcherMeta):
                     result=protos.StatusResult(
                         status=protos.StatusResult.Success),
                     output_data=output_data))
+            if http_v2_enabled:
+                http_coordinator.set_http_response(invocation_id, call_result)
+            return response
 
         except Exception as ex:
             if http_v2_enabled:
@@ -743,6 +743,8 @@ class Dispatcher(metaclass=DispatcherMeta):
                     result=protos.StatusResult(
                         status=protos.StatusResult.Failure,
                         exception=self._serialize_exception(ex))))
+        finally:
+            http_coordinator.finish_invocation(invocation_id)
 
     async def _handle__function_environment_reload_request(self, request):
         """Only runs on Linux Consumption placeholder specialization.

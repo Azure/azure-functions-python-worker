@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from azure_functions_worker.http_v2 import (
     AsyncContextReference,
+    HttpInvocationAbortedError,
     SingletonMeta,
     get_unused_tcp_port,
     http_coordinator,
@@ -99,6 +100,86 @@ class TestHttpCoordinator(unittest.TestCase):
         self.assertTrue(
             http_coordinator._context_references.get(
                 invoc_id).http_response is None)
+        http_coordinator.finish_http_request(invoc_id)
+        self.assertIn(invoc_id, http_coordinator._context_references)
+        http_coordinator.finish_invocation(invoc_id)
+        self.assertNotIn(invoc_id, http_coordinator._context_references)
+
+    def test_completed_exchange_removes_context_in_either_arrival_order(self):
+        async def exchange(invoc_id, invocation_first):
+            if invocation_first:
+                request_task = asyncio.create_task(
+                    http_coordinator.get_http_request_async(invoc_id))
+                await asyncio.sleep(0)
+                http_coordinator.set_http_request(invoc_id, self.http_request)
+            else:
+                http_coordinator.set_http_request(invoc_id, self.http_request)
+                request_task = asyncio.create_task(
+                    http_coordinator.get_http_request_async(invoc_id))
+            self.assertIs(await request_task, self.http_request)
+
+            response_task = asyncio.create_task(
+                http_coordinator.await_http_response_async(invoc_id))
+            await asyncio.sleep(0)
+            http_coordinator.set_http_response(invoc_id, self.http_response)
+            self.assertIs(await response_task, self.http_response)
+
+            http_coordinator.finish_invocation(invoc_id)
+            http_coordinator.finish_http_request(invoc_id)
+
+        for invocation_first in (False, True):
+            invoc_id = f"arrival_order_{invocation_first}"
+            self.loop.run_until_complete(exchange(invoc_id, invocation_first))
+            self.assertNotIn(invoc_id, http_coordinator._context_references)
+
+    def test_cancelled_http_request_aborts_and_releases_context(self):
+        async def cancel_http_request():
+            invoc_id = "cancelled_http_request"
+            http_coordinator.set_http_request(invoc_id, self.http_request)
+            self.assertIs(
+                await http_coordinator.get_http_request_async(invoc_id),
+                self.http_request)
+
+            response_task = asyncio.create_task(
+                http_coordinator.await_http_response_async(invoc_id))
+            await asyncio.sleep(0)
+            response_task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await response_task
+
+            http_coordinator.finish_http_request(invoc_id)
+            context_ref = http_coordinator._context_references[invoc_id]
+            self.assertIsNone(context_ref.http_request)
+            self.assertIsNone(context_ref.http_response)
+            http_coordinator.set_http_response(invoc_id, self.http_response)
+            self.assertIsNone(context_ref.http_response)
+            http_coordinator.finish_invocation(invoc_id)
+            self.assertNotIn(invoc_id, http_coordinator._context_references)
+
+        self.loop.run_until_complete(cancel_http_request())
+
+    def test_cancelled_invocation_aborts_and_releases_context(self):
+        async def cancel_invocation():
+            invoc_id = "cancelled_invocation"
+
+            async def get_request():
+                try:
+                    await http_coordinator.get_http_request_async(invoc_id)
+                finally:
+                    http_coordinator.finish_invocation(invoc_id)
+
+            invocation_task = asyncio.create_task(get_request())
+            await asyncio.sleep(0)
+            invocation_task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await invocation_task
+
+            with self.assertRaises(HttpInvocationAbortedError):
+                await http_coordinator.await_http_response_async(invoc_id)
+            http_coordinator.finish_http_request(invoc_id)
+            self.assertNotIn(invoc_id, http_coordinator._context_references)
+
+        self.loop.run_until_complete(cancel_invocation())
 
     def test_await_http_response_async_invalid_invocation(self):
         # Test handling error when invoc_id is not found

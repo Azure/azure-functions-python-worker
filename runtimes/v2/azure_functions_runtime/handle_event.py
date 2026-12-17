@@ -264,9 +264,6 @@ async def invocation_request(request):
                 'function %s without a $return binding'
                 'returned a non-None value', repr(fi.name))
 
-        if http_v2_enabled:
-            http_coordinator.set_http_response(invocation_id, call_result)
-
         output_data = []
         if fi.output_types:
             for out_name, out_type_info in fi.output_types.items():
@@ -293,12 +290,15 @@ async def invocation_request(request):
         # Actively flush customer print() function to console
         sys.stdout.flush()
         logger.debug("Successfully completed WorkerInvocationRequest.")
-        return protos.InvocationResponse(
+        response = protos.InvocationResponse(
             invocation_id=invocation_id,
             return_value=return_value,
             result=protos.StatusResult(
                 status=protos.StatusResult.Success),
             output_data=output_data)
+        if http_v2_enabled:
+            http_coordinator.set_http_response(invocation_id, call_result)
+        return response
 
     except Exception as ex:
         if http_v2_enabled:
@@ -308,6 +308,8 @@ async def invocation_request(request):
             result=protos.StatusResult(
                 status=protos.StatusResult.Failure,
                 exception=serialize_exception(ex, protos)))
+    finally:
+        http_coordinator.finish_invocation(invocation_id)
 
 
 async def function_environment_reload_request(request):

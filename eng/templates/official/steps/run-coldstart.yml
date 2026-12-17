@@ -7,14 +7,10 @@ parameters:
     type: string
   - name: profileOnly
     type: boolean
-  - name: useAuthenticatedFeed
-    type: boolean
 
 steps:
   - checkout: self
   - template: configure-coldstart-pip.yml
-    parameters:
-      useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
   - task: UsePythonVersion@0
     inputs:
       versionSpec: $(coldstartPythonVersion)

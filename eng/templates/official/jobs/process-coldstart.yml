@@ -5,9 +5,6 @@ parameters:
     type: string
   - name: runInstances
     type: string
-  - name: useAuthenticatedFeed
-    type: boolean
-    default: true
 
 jobs:
   - job: Process_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
@@ -24,8 +21,6 @@ jobs:
     steps:
       - checkout: self
       - template: ../steps/configure-coldstart-pip.yml
-        parameters:
-          useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
       - task: UsePythonVersion@0
         inputs:
           versionSpec: '3.12'

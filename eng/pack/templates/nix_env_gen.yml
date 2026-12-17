@@ -3,19 +3,13 @@ parameters:
   artifactName: ''
   grpcBuild: ''
   pipFeed: 'public/PythonWorker_PublicPackages'
-  useAuthenticatedFeed: true
 
 steps:
-- ${{ if eq(parameters.useAuthenticatedFeed, true) }}:
-  - task: PipAuthenticate@1
-    displayName: 'Authenticate pip to CFS'
-    inputs:
-      artifactFeeds: ${{ parameters.pipFeed }}
-      onlyAddExtraIndex: false
-- ${{ if eq(parameters.useAuthenticatedFeed, false) }}:
-  - powershell: |
-      Write-Host "##vso[task.setvariable variable=PIP_INDEX_URL]https://packagefeedproxy.microsoft.io/pypi/simple"
-    displayName: 'Use the approved PyPI proxy'
+- task: PipAuthenticate@1
+  displayName: 'Authenticate pip to CFS'
+  inputs:
+    artifactFeeds: ${{ parameters.pipFeed }}
+    onlyAddExtraIndex: false
 - task: UsePythonVersion@0
   inputs:
     versionSpec: ${{ parameters.pythonVersion }}

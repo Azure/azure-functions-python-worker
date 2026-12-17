@@ -1,16 +1,8 @@
-parameters:
-  - name: useAuthenticatedFeed
-    type: boolean
-
 # UsePythonVersion upgrades pip when it installs an uncached interpreter, and
 # the agents cannot reach pypi.org directly. Configure the index before it.
 steps:
-  - ${{ if parameters.useAuthenticatedFeed }}:
-    - task: PipAuthenticate@1
-      displayName: Authenticate pip to CFS
-      inputs:
-        artifactFeeds: public/upstream-public
-        onlyAddExtraIndex: false
-  - ${{ else }}:
-    - pwsh: Write-Host "##vso[task.setvariable variable=PIP_INDEX_URL]https://packagefeedproxy.microsoft.io/pypi/simple"
-      displayName: Use the approved PyPI proxy
+  - task: PipAuthenticate@1
+    displayName: Authenticate pip to CFS
+    inputs:
+      artifactFeeds: public/upstream-public
+      onlyAddExtraIndex: false

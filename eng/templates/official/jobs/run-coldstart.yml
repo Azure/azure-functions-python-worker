@@ -9,9 +9,6 @@ parameters:
   - name: profileOnly
     type: boolean
     default: false
-  - name: useAuthenticatedFeed
-    type: boolean
-    default: true
 
 jobs:
   - ${{ if parameters.profileOnly }}:
@@ -26,7 +23,6 @@ jobs:
             app: ${{ parameters.app }}
             instance: '1'
             profileOnly: true
-            useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
   - ${{ else }}:
     # One job per version/app; matrix legs (one fresh agent per sample) expand at
     # runtime, keeping the 1ES template within its expansion limits.
@@ -46,4 +42,3 @@ jobs:
             app: ${{ parameters.app }}
             instance: $(coldstartInstance)
             profileOnly: false
-            useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}

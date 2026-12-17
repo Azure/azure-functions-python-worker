@@ -28,9 +28,6 @@ parameters:
   - name: collectPyTrace
     type: boolean
     default: false
-  - name: useAuthenticatedFeed
-    type: boolean
-    default: true
 
 variables:
   - name: coldstartAgentImage
@@ -71,8 +68,6 @@ extends:
             steps:
               - checkout: self
               - template: /eng/templates/official/steps/configure-coldstart-pip.yml@self
-                parameters:
-                  useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
               - task: UsePythonVersion@0
                 inputs:
                   versionSpec: '3.12'
@@ -96,7 +91,6 @@ extends:
                 pythonVersion: ${{ version }}
                 includeHelloHttp: ${{ parameters.includeHelloHttp }}
                 includeHelloHttpStream: ${{ parameters.includeHelloHttpStream }}
-                useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
       - stage: Run
         displayName: Measure cold starts
         dependsOn: Build
@@ -115,7 +109,6 @@ extends:
                     pythonVersion: ${{ version }}
                     app: ${{ app }}
                     runInstances: ${{ parameters.runInstances }}
-                    useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
       - stage: Process
         displayName: Publish cold-start results
         dependsOn:
@@ -136,7 +129,6 @@ extends:
                     pythonVersion: ${{ version }}
                     app: ${{ app }}
                     runInstances: ${{ parameters.runInstances }}
-                    useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
       - ${{ if and(parameters.collectPyTrace, or(parameters.includeHelloHttp, parameters.includeHelloHttpStream)) }}:
         - stage: Profile
           displayName: Collect independent instance-1 profiles
@@ -153,4 +145,3 @@ extends:
                       pythonVersion: ${{ version }}
                       app: ${{ app }}
                       profileOnly: true
-                      useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}

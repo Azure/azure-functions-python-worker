@@ -118,6 +118,10 @@ try {
     $body = @{ encryptedContext = $encryptedContext } | ConvertTo-Json -Compress
     $startEnvironment = New-ColdstartHostEnvironment $work $SiteRoot $WorkerRoot $PythonExecutable `
         $minorVersion $interpreter $InstanceId $keyHex
+    $workerLauncher = $PythonExecutable
+    if ($ProfileOnly) {
+        $workerLauncher = New-ColdstartProfileLauncher $startEnvironment $work $PythonExecutable
+    }
     $supervisor = Start-ColdstartHelper $PythonExecutable launch @{
         workDirectory = $work
         hostExecutable = $HostExecutable
@@ -143,7 +147,7 @@ try {
     $remaining = Get-ColdstartRemaining $clock $warmDeadline
     $evidence = @{
         workDirectory = $work
-        pythonExecutable = $PythonExecutable
+        pythonExecutable = $workerLauncher
         workerRoot = $WorkerRoot
         workerPath = $workerPath
         workerExecutable = $workerExecutable

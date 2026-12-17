@@ -52,7 +52,7 @@ steps:
     - bash: |
         set -euo pipefail
         python -m venv "$COLDSTART_ROOT/profiler"
-        "$COLDSTART_ROOT/profiler/bin/python" -m pip install --only-binary=:all: py-spy==0.4.1
+        "$COLDSTART_ROOT/profiler/bin/python" -m pip install --only-binary=:all: py-spy==0.4.4
       displayName: Install pinned Python profiler
       env:
         COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)

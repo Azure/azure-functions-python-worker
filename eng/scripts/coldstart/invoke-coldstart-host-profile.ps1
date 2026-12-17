@@ -1,6 +1,22 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
+function New-ColdstartProfileLauncher([hashtable]$Environment, [string]$Work, [string]$Python) {
+    $launcher = Join-Path $Work 'profile-python'
+    $content = @'
+#!/bin/sh
+exec "$COLDSTART_PROFILE_PYTHON" -I -S "$COLDSTART_PROFILE_HELPER" "$@"
+'@
+    [IO.File]::WriteAllText($launcher, $content.Replace("`r", '') + "`n")
+    [IO.File]::SetUnixFileMode($launcher, [IO.UnixFileMode]'UserRead, UserExecute')
+    $Environment['COLDSTART_PROFILE_PYTHON'] = $Python
+    $Environment['COLDSTART_PROFILE_HELPER'] = Join-Path $PSScriptRoot 'profile-worker.py'
+    $Environment['COLDSTART_PROFILE_TRACER'] = "$PID"
+    $Environment['languageWorkers__python__defaultExecutablePath'] = $launcher
+    $Environment['languageWorkers__python__DefaultExecutablePath'] = $launcher
+    return $launcher
+}
+
 function Start-ColdstartProfile(
     [string]$Executable, [int]$WorkerId, [string]$Work, [int]$Duration
 ) {
@@ -51,7 +67,16 @@ function Wait-ColdstartProfileAttach([hashtable]$Profile, [Diagnostics.Stopwatch
             -Pattern 'Sampling process \d+ times a second' -Quiet) { return }
         Start-Sleep -Seconds ([Math]::Min(0.05, (Get-ColdstartRemaining $Clock $Deadline)))
     }
-    Stop-ColdstartSample 'py-spy did not attach before the deadline; inspect the py-spy logs and ptrace permissions.'
+    if ($Profile.process.HasExited) {
+        $null = $Profile.outputCopy.GetAwaiter().GetResult()
+        $null = $Profile.errorCopy.GetAwaiter().GetResult()
+        if (Select-String -LiteralPath $Profile.outputPath, $Profile.errorPath `
+            -Pattern 'permission denied|operation not permitted' -Quiet) {
+            Stop-ColdstartSample 'Linux denied py-spy access to the worker; check the agent ptrace policy.'
+        }
+        Stop-ColdstartSample "py-spy exited before attaching (exit code $($Profile.process.ExitCode))."
+    }
+    Stop-ColdstartSample 'py-spy did not attach before the deadline.'
 }
 
 function Complete-ColdstartProfile([hashtable]$Profile, [Diagnostics.Stopwatch]$Clock, [double]$Deadline) {

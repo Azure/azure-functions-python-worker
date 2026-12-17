@@ -115,6 +115,10 @@ def fake_profiler(mode):
     if mode == "profile-attach-error":
         print("Error: Permission denied", file=sys.stderr, flush=True)
         sys.exit(1)
+    # The profiler is not the worker's ancestor. This open requires the
+    # same worker-side ptrace permission that py-spy needs under Yama.
+    with Path("/proc", str(args.pid), "mem").open("rb"):
+        pass
     print("py-spy> Sampling process 100 times a second. Press Control-C to exit.", file=sys.stderr, flush=True)
     if mode == "profile-collection-error":
         time.sleep(0.8)

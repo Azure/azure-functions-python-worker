@@ -398,4 +398,6 @@ def test_linux_profile_never_emits_latency(tmp_path, mode):
         assert (work / "worker.speedscope.json").is_file()
     else:
         assert result.returncode != 0 and "py-spy" in result.stderr, result.stderr
+        if mode == "profile-attach-error":
+            assert "Linux denied py-spy access" in result.stderr
         assert not outputs and not (work / "worker.speedscope.json").exists()

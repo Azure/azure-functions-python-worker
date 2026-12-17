@@ -28,6 +28,10 @@ class MissingHeaderError(ValueError):
     HTTP request."""
 
 
+class HttpInvocationAbortedError(Exception):
+    """Exception raised when either side of an HTTP invocation is aborted."""
+
+
 class AppSettingDisabledError(Exception):
     """Exception raised when the extension class is included
     but PYTHON_ENABLE_INIT_INDEXING is not set or is set to false."""
@@ -48,6 +52,11 @@ class BaseContextReference(abc.ABC):
         self._http_trigger_param_name = http_trigger_param_name
         self._http_request_available_event = event_class()
         self._http_response_available_event = event_class()
+        self._http_response_published = False
+        self._http_response_delivered = False
+        self._http_request_finished = False
+        self._invocation_finished = False
+        self._aborted = False
 
     @property
     def http_request(self):
@@ -143,6 +152,8 @@ class HttpCoordinator(metaclass=SingletonMeta):
         if invoc_id not in self._context_references:
             self._context_references[invoc_id] = AsyncContextReference()
         context_ref = self._context_references.get(invoc_id)
+        if context_ref._aborted or context_ref._http_request_finished:
+            return
         context_ref.http_request = http_request
 
     def set_http_response(self, invoc_id, http_response):
@@ -150,14 +161,20 @@ class HttpCoordinator(metaclass=SingletonMeta):
             raise KeyError("No context reference found for invocation %s"
                            % invoc_id)
         context_ref = self._context_references.get(invoc_id)
+        if context_ref._aborted or context_ref._invocation_finished:
+            return
+        context_ref._http_response_published = True
         context_ref.http_response = http_response
 
     async def get_http_request_async(self, invoc_id):
         if invoc_id not in self._context_references:
             self._context_references[invoc_id] = AsyncContextReference()
 
-        await self._context_references.get(
-            invoc_id).http_request_available_event.wait()
+        context_ref = self._context_references[invoc_id]
+        await context_ref.http_request_available_event.wait()
+        if context_ref._aborted:
+            raise HttpInvocationAbortedError(
+                "HTTP request aborted for invocation %s" % invoc_id)
         return self._pop_http_request(invoc_id)
 
     async def await_http_response_async(self, invoc_id):
@@ -165,8 +182,11 @@ class HttpCoordinator(metaclass=SingletonMeta):
             raise KeyError("No context reference found for invocation %s"
                            % invoc_id)
 
-        await self._context_references.get(
-            invoc_id).http_response_available_event.wait()
+        context_ref = self._context_references[invoc_id]
+        await context_ref.http_response_available_event.wait()
+        if context_ref._aborted:
+            raise HttpInvocationAbortedError(
+                "HTTP response aborted for invocation %s" % invoc_id)
         return self._pop_http_response(invoc_id)
 
     def _pop_http_request(self, invoc_id):
@@ -183,9 +203,43 @@ class HttpCoordinator(metaclass=SingletonMeta):
         response = context_ref.http_response
         if response is not None:
             context_ref.http_response = None
+            context_ref._http_response_delivered = True
             return response
 
         raise ValueError("No http response found for invocation %s" % invoc_id)
+
+    def finish_http_request(self, invoc_id):
+        context_ref = self._context_references.get(invoc_id)
+        if context_ref is None:
+            return
+
+        context_ref._http_request_finished = True
+        if not context_ref._http_response_delivered:
+            self._abort_context(context_ref)
+        self._remove_finished_context(invoc_id, context_ref)
+
+    def finish_invocation(self, invoc_id):
+        context_ref = self._context_references.get(invoc_id)
+        if context_ref is None:
+            return
+
+        context_ref._invocation_finished = True
+        if not context_ref._http_response_published:
+            self._abort_context(context_ref)
+        self._remove_finished_context(invoc_id, context_ref)
+
+    def _abort_context(self, context_ref):
+        context_ref._aborted = True
+        context_ref._http_request = None
+        context_ref._http_response = None
+        context_ref.http_request_available_event.set()
+        context_ref.http_response_available_event.set()
+
+    def _remove_finished_context(self, invoc_id, context_ref):
+        if (context_ref._http_request_finished
+                and context_ref._invocation_finished
+                and self._context_references.get(invoc_id) is context_ref):
+            del self._context_references[invoc_id]
 
 
 def get_unused_tcp_port():
@@ -223,17 +277,22 @@ def initialize_http_server(host_addr, **kwargs):
             if invoc_id is None:
                 raise MissingHeaderError("Header %s not found" %
                                          X_MS_INVOCATION_ID)
-            logger.info('Received HTTP request for invocation %s', invoc_id)
-            http_coordinator.set_http_request(invoc_id, request)
-            http_resp = \
-                await http_coordinator.await_http_response_async(invoc_id)
+            try:
+                logger.info('Received HTTP request for invocation %s',
+                            invoc_id)
+                http_coordinator.set_http_request(invoc_id, request)
+                http_resp = \
+                    await http_coordinator.await_http_response_async(invoc_id)
 
-            logger.info('Sending HTTP response for invocation %s', invoc_id)
-            # if http_resp is an python exception, raise it
-            if isinstance(http_resp, Exception):
-                raise http_resp
+                logger.info('Sending HTTP response for invocation %s',
+                            invoc_id)
+                # if http_resp is an python exception, raise it
+                if isinstance(http_resp, Exception):
+                    raise http_resp
 
-            return http_resp
+                return http_resp
+            finally:
+                http_coordinator.finish_http_request(invoc_id)
 
         web_server = web_server_class(host_addr, unused_port, app)
         web_server_run_task = web_server.serve()

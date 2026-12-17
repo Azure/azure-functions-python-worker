@@ -67,7 +67,9 @@ samples fail their version/app group rather than contributing zeroes; the
 group's summary is then marked FAILED and lists each invalid sample.
 
 Look for `coldstart_py<major>_<minor>_<app>` and the run summary for raw
-samples, independent nearest-rank P50/P75/P99 values, and provenance.
+samples, independent nearest-rank P50/P75/P99 values, and provenance. Each
+successful sample also publishes a small `sample_py<major>_<minor>_<app>_<id>`
+artifact, which Process reads instead of cross-job output variables.
 Optional `profile_py<major>_<minor>_<app>` artifacts contain a Speedscope
 file; profiled timings are never aggregated. Redacted Host stdout and stderr
 appear in the sample job's cleanup step, including on failure.

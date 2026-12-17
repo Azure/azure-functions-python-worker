@@ -26,7 +26,9 @@ param(
     [ValidateRange(10, 1800)][int]$OverallTimeoutSeconds = 210,
     [switch]$ProfileOnly,
     [string]$PySpyExecutable,
-    [ValidateRange(10, 300)][int]$ProfileDurationSeconds = 45
+    [ValidateRange(10, 300)][int]$ProfileDurationSeconds = 45,
+    # Optional JSON copy of the sample outputs, written only on success.
+    [string]$ResultFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -226,6 +228,11 @@ try {
             placeholderHit = 'true'
         }
         foreach ($name in $outputs.Keys) { Write-ColdstartOutput $name $outputs[$name] }
+        if ($ResultFile) {
+            $resultPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ResultFile)
+            $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $resultPath))
+            [IO.File]::WriteAllText($resultPath, ($outputs | ConvertTo-Json -Compress))
+        }
     }
 } catch {
     # Only emit vetted messages; HTTP/PowerShell errors can embed request values.

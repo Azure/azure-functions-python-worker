@@ -340,6 +340,32 @@ class TestPipelineSample(unittest.TestCase):
             self.assertFalse(output.exists())
             self.assertEqual(list(Path(directory).glob("*.partial")), [])
 
+    def test_cli_reads_published_sample_artifacts(self):
+        values = {"coldStartLatency": "2.5", "assignLatency": "1.5", "totalLatency": "4.0",
+                  "placeholderHit": "true", "agentImage": "linux", "cpuCount": "4",
+                  "sampleMetadata": "{}"}
+        env = {"COLDSTART_HOST_COMMIT": "host-commit", "BUILD_SOURCEVERSION": "worker",
+               "BUILD_BUILDID": "1", "BUILD_BUILDNUMBER": "20261217.1"}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, env):
+            root = Path(directory)
+            samples = root / "samples"
+            for instance, text in ((1, json.dumps(values)), (3, "{not json")):
+                folder = samples / process.sample_artifact_name("3.15", "HelloHttpStream", instance)
+                folder.mkdir(parents=True)
+                (folder / "sample.json").write_text(text, encoding="utf-8")
+            output, summary = root / "result.json", root / "summary.md"
+            args = ["--python-version", "3.15", "--app", "HelloHttpStream",
+                    "--samples-dir", str(samples), "--output", str(output), "--summary", str(summary)]
+            with patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(process.main([*args, "--instances", "1,2,3"]), 1)
+                text = summary.read_text(encoding="utf-8")
+                self.assertIn("invalid sample 2", text)
+                self.assertIn("invalid sample 3", text)
+                self.assertNotIn("invalid sample 1", text)
+                self.assertEqual(process.main([*args, "--instances", "1"]), 0)
+            result = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(result["percentiles"]["totalLatency"]["P50"], 4.0)
+
     def test_requires_a_successful_job_even_if_it_emitted_metrics(self):
         prefix = "COLDSTART_1_"
         environ = {

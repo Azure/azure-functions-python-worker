@@ -103,6 +103,41 @@ def aggregate(expected_instances, samples, metadata):
     }
 
 
+SAMPLE_FIELDS = {
+    "COLD": "coldStartLatency", "ASSIGN": "assignLatency", "TOTAL": "totalLatency",
+    "PLACEHOLDER_HIT": "placeholderHit", "AGENT_IMAGE": "agentImage", "CPU_COUNT": "cpuCount",
+}
+
+
+def sample_artifact_name(python_version, app, instance):
+    return f"sample_py{python_version.replace('.', '_')}_{app}_{instance}"
+
+
+def _environ_from_samples(directory, python_version, app, instances):
+    """Map per-sample result artifacts onto the COLDSTART_<id>_* inputs.
+
+    A sample job publishes its artifact only after every step succeeded, so a
+    readable file stands in for the job status; a missing one stays missing.
+    """
+    environ = {}
+    for instance in instances:
+        path = (Path(directory) / sample_artifact_name(python_version, app, instance)
+                / "sample.json")
+        try:
+            values = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(values, dict):
+            continue
+        prefix = f"COLDSTART_{instance}_"
+        environ[prefix + "JOB_STATUS"] = "Succeeded"
+        for name, key in SAMPLE_FIELDS.items():
+            value = values.get(key)
+            if value is not None:
+                environ[prefix + name] = str(value)
+    return environ
+
+
 def _read_sample(instance, environ):
     prefix = f"COLDSTART_{instance}_"
 
@@ -187,16 +222,22 @@ def main(argv=None):
     parser.add_argument("--python-version", required=True)
     parser.add_argument("--app", required=True)
     parser.add_argument("--host-commit-file", type=Path)
+    parser.add_argument("--samples-dir", type=Path,
+                        help="downloaded per-sample result artifacts; otherwise use COLDSTART_<id>_*")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--summary", required=True, type=Path)
     args = parser.parse_args(argv)
 
     try:
         instances = [int(value) for value in args.instances.split(",")]
+        environ = os.environ
+        if args.samples_dir is not None:
+            environ = _environ_from_samples(
+                args.samples_dir, args.python_version, args.app, instances)
         samples, errors = [], []
         for instance in instances:
             try:
-                samples.append(_read_sample(instance, os.environ))
+                samples.append(_read_sample(instance, environ))
             except ValueError as exc:
                 errors.append(str(exc))
         if errors:

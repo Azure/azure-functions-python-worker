@@ -64,8 +64,10 @@ steps:
       $python = (Get-Command python -CommandType Application | Select-Object -First 1).Source
       if (-not $python) { throw 'No python executable found on PATH.' }
       $profile = @{}
+      $result = @{ ResultFile = "$env:BUILD_ARTIFACTSTAGINGDIRECTORY/coldstart-sample/sample.json" }
       if ($env:COLDSTART_PROFILE -eq 'true') {
         $profile = @{ ProfileOnly = $true; PySpyExecutable = "$root/profiler/bin/py-spy" }
+        $result = @{}
       }
       # HTTP streaming requires worker init indexing during specialization.
       $assignment = if ($env:COLDSTART_APP -eq 'HelloHttpStream') { '{"PYTHON_ENABLE_INIT_INDEXING":"1"}' } else { '{}' }
@@ -77,7 +79,7 @@ steps:
         -AssignmentEnvironmentJson $assignment `
         -WorkDirectory "$root/sample" -InstanceId $env:COLDSTART_INSTANCE `
         -HostCommit (Get-Content -Raw "$env:PIPELINE_WORKSPACE/coldstart_host/host-commit.txt").Trim() `
-        -WorkerCommit $env:BUILD_SOURCEVERSION -AgentImage $env:COLDSTART_AGENT_IMAGE @profile
+        -WorkerCommit $env:BUILD_SOURCEVERSION -AgentImage $env:COLDSTART_AGENT_IMAGE @profile @result
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if ($profile.Count) {
         $destination = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'coldstart-profile'
@@ -114,7 +116,12 @@ steps:
     displayName: Stop the recorded Host and print redacted logs
     env:
       COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
-  # Matrix legs expose no per-leg result, so Process reads this output instead.
-  - pwsh: Write-Host '##vso[task.setvariable variable=sampleStatus;isOutput=true]Succeeded'
-    name: Complete
-    displayName: Record sample success
+  # Output variables fanned in from many matrix legs are occasionally dropped,
+  # so each sample hands its result to Process as an artifact. It is published
+  # only when every earlier step succeeded; a missing artifact fails the sample.
+  - ${{ if not(parameters.profileOnly) }}:
+    - task: 1ES.PublishPipelineArtifact@1
+      displayName: Publish the sample result
+      inputs:
+        targetPath: $(Build.ArtifactStagingDirectory)/coldstart-sample
+        artifactName: sample_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ parameters.instance }}

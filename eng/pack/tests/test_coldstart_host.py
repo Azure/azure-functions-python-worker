@@ -322,6 +322,8 @@ def exercise_sample(tmp_path, mode, *options):
         "-InstanceId", "1", "-Port", str(port), "-WarmupTimeoutSeconds", "5", "-RequestTimeoutSeconds", "1",
         "-OverallTimeoutSeconds", "22", "-AssignmentEnvironmentJson", '{"PYTHON_ENABLE_INIT_INDEXING":"1"}',
     ]
+    if "profile" not in mode:
+        args += ["-ResultFile", str(tmp_path / "result" / "sample.json")]
     if "profile" in mode:
         collector = tmp_path / "fake py-spy"
         shutil.copy(exe, collector)
@@ -357,6 +359,10 @@ def test_linux_sample_outputs_match_exact_decimal_sum(tmp_path, mode):
     assert metadata["workerChannelId"] == CHANNEL and metadata["workerPid"] == int((work / "worker.pid").read_text())
     assert metadata["hostPid"] == int((work / "host.pid").read_text())
     assert (tmp_path / "site" / "host.json").read_text() == "{}"
+    if "profile" not in mode:
+        stored = json.loads((tmp_path / "result" / "sample.json").read_text())
+        keys = ("coldStartLatency", "assignLatency", "totalLatency", "placeholderHit", "cpuCount")
+        assert {k: stored[k] for k in keys} == {k: outputs[k] for k in keys}
     assert (work / "host.stderr.log").is_file()
     logs = (work / "host.stdout.log").read_text()
     assert "secret test fixture key [REDACTED]" in logs
@@ -377,6 +383,7 @@ def test_linux_sample_rejects_invalid_requests_and_reuse(tmp_path, mode, error):
     result, outputs, _ = exercise_sample(tmp_path, mode)
     assert result.returncode != 0 and error in result.stderr, result.stderr
     assert outputs == {"placeholderHit": "false"}
+    assert not (tmp_path / "result").exists()
 
 
 @requires_pwsh

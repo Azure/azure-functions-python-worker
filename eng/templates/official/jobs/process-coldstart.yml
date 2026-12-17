@@ -15,14 +15,6 @@ jobs:
     condition: always()
     variables:
       hostCommit: $[stageDependencies.Build.BuildHost.outputs['CheckoutHost.hostCommit']]
-      ${{ each instance in split(replace(parameters.runInstances, ' ', ''), ',') }}:
-        sampleStatus${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Complete.sampleStatus']]
-        sampleCold${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.coldStartLatency']]
-        sampleAssign${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.assignLatency']]
-        sampleTotal${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.totalLatency']]
-        samplePlaceholder${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.placeholderHit']]
-        sampleImage${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.agentImage']]
-        sampleCpus${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.cpuCount']]
     templateContext:
       outputParentDirectory: $(Build.ArtifactStagingDirectory)
       outputs:
@@ -38,11 +30,21 @@ jobs:
         inputs:
           versionSpec: '3.12'
           addToPath: true
+      # Each successful sample published sample_py<v>_<app>_<id>; failed or
+      # skipped samples have none, which processing reports as invalid.
+      - task: DownloadPipelineArtifact@2
+        displayName: Download the sample results
+        continueOnError: true
+        inputs:
+          buildType: current
+          itemPattern: sample_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_*/**
+          targetPath: $(Pipeline.Workspace)/coldstart-samples
       - pwsh: |
           python "$(Build.SourcesDirectory)/eng/scripts/coldstart/process_coldstart.py" `
             --instances $env:COLDSTART_INSTANCES `
             --python-version $env:COLDSTART_PYTHON_VERSION `
             --app $env:COLDSTART_APP `
+            --samples-dir "$(Pipeline.Workspace)/coldstart-samples" `
             --output "$(Build.ArtifactStagingDirectory)/coldstart-results/coldstart-results.json" `
             --summary "$(Build.ArtifactStagingDirectory)/coldstart-results/summary.md"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -52,11 +54,3 @@ jobs:
           COLDSTART_PYTHON_VERSION: ${{ parameters.pythonVersion }}
           COLDSTART_APP: ${{ parameters.app }}
           COLDSTART_HOST_COMMIT: $(hostCommit)
-          ${{ each instance in split(replace(parameters.runInstances, ' ', ''), ',') }}:
-            COLDSTART_${{ instance }}_JOB_STATUS: $(sampleStatus${{ instance }})
-            COLDSTART_${{ instance }}_COLD: $(sampleCold${{ instance }})
-            COLDSTART_${{ instance }}_ASSIGN: $(sampleAssign${{ instance }})
-            COLDSTART_${{ instance }}_TOTAL: $(sampleTotal${{ instance }})
-            COLDSTART_${{ instance }}_PLACEHOLDER_HIT: $(samplePlaceholder${{ instance }})
-            COLDSTART_${{ instance }}_AGENT_IMAGE: $(sampleImage${{ instance }})
-            COLDSTART_${{ instance }}_CPU_COUNT: $(sampleCpus${{ instance }})

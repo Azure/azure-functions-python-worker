@@ -117,11 +117,18 @@ steps:
     env:
       COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
   # Output variables fanned in from many matrix legs are occasionally dropped,
-  # so each sample hands its result to Process as an artifact. It is published
-  # only when every earlier step succeeded; a missing artifact fails the sample.
+  # so each sample hands its result to Process as an artifact. Results and
+  # profiles are published only when every earlier step succeeded, so a failed
+  # sample keeps its real error and a missing artifact fails the sample.
   - ${{ if not(parameters.profileOnly) }}:
     - task: 1ES.PublishPipelineArtifact@1
       displayName: Publish the sample result
       inputs:
         targetPath: $(Build.ArtifactStagingDirectory)/coldstart-sample
         artifactName: sample_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ parameters.instance }}
+  - ${{ else }}:
+    - task: 1ES.PublishPipelineArtifact@1
+      displayName: Publish the profile
+      inputs:
+        targetPath: $(Build.ArtifactStagingDirectory)/coldstart-profile
+        artifactName: profile_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}

@@ -114,3 +114,7 @@ steps:
     displayName: Stop the recorded Host and print redacted logs
     env:
       COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
+  # Matrix legs expose no per-leg result, so Process reads this output instead.
+  - pwsh: Write-Host '##vso[task.setvariable variable=sampleStatus;isOutput=true]Succeeded'
+    name: Complete
+    displayName: Record sample success

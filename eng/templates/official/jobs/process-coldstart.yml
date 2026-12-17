@@ -16,13 +16,13 @@ jobs:
     variables:
       hostCommit: $[stageDependencies.Build.BuildHost.outputs['CheckoutHost.hostCommit']]
       ${{ each instance in split(replace(parameters.runInstances, ' ', ''), ',') }}:
-        sampleStatus${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.result]
-        sampleCold${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.coldStartLatency']]
-        sampleAssign${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.assignLatency']]
-        sampleTotal${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.totalLatency']]
-        samplePlaceholder${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.placeholderHit']]
-        sampleImage${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.agentImage']]
-        sampleCpus${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ instance }}.outputs['Measure.cpuCount']]
+        sampleStatus${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Complete.sampleStatus']]
+        sampleCold${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.coldStartLatency']]
+        sampleAssign${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.assignLatency']]
+        sampleTotal${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.totalLatency']]
+        samplePlaceholder${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.placeholderHit']]
+        sampleImage${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.agentImage']]
+        sampleCpus${{ instance }}: $[stageDependencies.Run.Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}.outputs['sample_${{ instance }}.Measure.cpuCount']]
     templateContext:
       outputParentDirectory: $(Build.ArtifactStagingDirectory)
       outputs:

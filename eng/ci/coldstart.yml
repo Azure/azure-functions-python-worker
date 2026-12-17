@@ -113,13 +113,12 @@ extends:
           - ${{ each version in split(replace(parameters.pythonVersions, ' ', ''), ',') }}:
             - ${{ each app in split('HelloHttp,HelloHttpStream', ',') }}:
               - ${{ if or(and(eq(app, 'HelloHttp'), parameters.includeHelloHttp), and(eq(app, 'HelloHttpStream'), parameters.includeHelloHttpStream)) }}:
-                - ${{ each instance in split(replace(parameters.runInstances, ' ', ''), ',') }}:
-                  - template: /eng/templates/official/jobs/run-coldstart.yml@self
-                    parameters:
-                      pythonVersion: ${{ version }}
-                      app: ${{ app }}
-                      instance: ${{ instance }}
-                      useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
+                - template: /eng/templates/official/jobs/run-coldstart.yml@self
+                  parameters:
+                    pythonVersion: ${{ version }}
+                    app: ${{ app }}
+                    runInstances: ${{ parameters.runInstances }}
+                    useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
       - stage: Process
         displayName: Publish cold-start results
         dependsOn:
@@ -156,7 +155,6 @@ extends:
                     parameters:
                       pythonVersion: ${{ version }}
                       app: ${{ app }}
-                      instance: '1'
                       profileOnly: true
                       useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
       - ${{ if and(parameters.persistSql, or(parameters.includeHelloHttp, parameters.includeHelloHttpStream)) }}:

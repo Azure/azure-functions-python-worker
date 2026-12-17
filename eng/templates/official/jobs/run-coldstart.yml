@@ -3,8 +3,9 @@ parameters:
     type: string
   - name: app
     type: string
-  - name: instance
+  - name: runInstances
     type: string
+    default: '1'
   - name: profileOnly
     type: boolean
     default: false
@@ -33,15 +34,22 @@ jobs:
             profileOnly: true
             useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}
   - ${{ else }}:
-    - job: Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ parameters.instance }}
-      displayName: Measure Python ${{ parameters.pythonVersion }} ${{ parameters.app }} (${{ parameters.instance }})
+    # One job per version/app; matrix legs (one fresh agent per sample) expand at
+    # runtime, keeping the 1ES template within its expansion limits.
+    - job: Run_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+      displayName: Measure Python ${{ parameters.pythonVersion }} ${{ parameters.app }}
       variables:
         coldstartPythonVersion: $[stageDependencies.Build.Build_Py${{ replace(parameters.pythonVersion, '.', '_') }}.outputs['StagePayload.pythonFullVersion']]
+      strategy:
+        matrix:
+          ${{ each instance in split(replace(parameters.runInstances, ' ', ''), ',') }}:
+            sample_${{ instance }}:
+              coldstartInstance: ${{ instance }}
       steps:
         - template: ../steps/run-coldstart.yml
           parameters:
             pythonVersion: ${{ parameters.pythonVersion }}
             app: ${{ parameters.app }}
-            instance: ${{ parameters.instance }}
+            instance: $(coldstartInstance)
             profileOnly: false
             useAuthenticatedFeed: ${{ parameters.useAuthenticatedFeed }}

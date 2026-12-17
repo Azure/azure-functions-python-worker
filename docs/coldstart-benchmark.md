@@ -24,7 +24,8 @@ the benchmark image; account for image differences when comparing timings.
 - `pythonVersions`: comma-separated versions; defaults to `3.12,3.14,3.15`.
   Python `3.15` benchmarks R2P2. Python `3.13` can still be selected manually.
 - `runInstances`: distinct positive sample IDs, comma-separated; defaults
-  to `1` through `20`. Each version/app/sample gets its own job.
+  to `1` through `20`. Each version/app gets one job whose matrix runs every
+  sample on its own agent (`sample_<id>` legs).
 - `includeHelloHttp`: anonymous v2 GET/POST app, enabled by default.
 - `includeHelloHttpStream`: off by default. Adds an anonymous FastAPI
   `StreamingResponse` app (`azurefunctions-extensions-http-fastapi`). Its

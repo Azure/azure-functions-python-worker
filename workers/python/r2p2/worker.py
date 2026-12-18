@@ -20,6 +20,9 @@ import os
 import sys
 
 worker_dir = os.path.dirname(os.path.abspath(__file__))
+# Preserve the interpreter path before replacing this process with the native
+# worker; multiprocessing spawn must launch Python, not the R2P2 binary.
+os.environ["AZURE_FUNCTIONS_WORKER_PYTHON_EXECUTABLE"] = sys.executable
 # The native binary is r2p2.exe on Windows, r2p2 elsewhere.
 binary = "r2p2.exe" if os.name == "nt" else "r2p2"
 executable = os.path.join(worker_dir, binary)

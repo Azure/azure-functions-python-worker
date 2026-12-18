@@ -8,6 +8,9 @@
 import builtins
 import importlib.util
 import logging
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -43,6 +46,48 @@ def test_worker_version_reads_runtime_version(monkeypatch):
     fake_rt = SimpleNamespace(version=SimpleNamespace(VERSION="9.9.9"))
     monkeypatch.setattr(bridge, "_rt", fake_rt)
     assert bridge._worker_version() == "9.9.9"
+
+
+def test_restored_python_executable_allows_multiprocessing_spawn(tmp_path):
+    script = """
+import os
+import sys
+
+python_executable = sys.executable
+sys.executable = 'r2p2'
+sys._base_executable = 'r2p2'
+import multiprocessing
+import multiprocessing.spawn
+import bridge
+os.environ['AZURE_FUNCTIONS_WORKER_PYTHON_EXECUTABLE'] = python_executable
+bridge._restore_python_executable()
+
+assert sys.executable == python_executable
+assert sys._base_executable == python_executable
+assert multiprocessing.spawn.get_executable() == python_executable
+assert 'AZURE_FUNCTIONS_WORKER_PYTHON_EXECUTABLE' not in os.environ
+process = multiprocessing.get_context('spawn').Process(target=os.getpid)
+process.start()
+process.join(30)
+if process.is_alive():
+    process.kill()
+    process.join()
+assert process.exitcode == 0, process.exitcode
+"""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        p for p in (str(Path(bridge.__file__).parent),
+                    env.get("PYTHONPATH")) if p)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=tmp_path,
+        env=env,
+    )
+    assert result.returncode == 0, (
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}")
 
 
 def test_tuple_to_datum_wraps_typed_data_collections(monkeypatch):

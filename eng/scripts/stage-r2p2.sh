@@ -19,6 +19,7 @@ rm -rf "$worker_dir"
 mkdir -p "$worker_dir"
 cp "$binary" "$worker_dir/r2p2"
 chmod +x "$worker_dir/r2p2"
+cp "$repo_root/workers/python/r2p2/worker.py" "$worker_dir/worker.py"
 cp -r "$r2p2_dir/bridge" "$worker_dir/bridge"
 
 cat > "$worker_dir/worker.config.json" <<JSON
@@ -30,7 +31,8 @@ cat > "$worker_dir/worker.config.json" <<JSON
         "supportedOperatingSystems": ["LINUX"],
         "supportedArchitectures": ["X64"],
         "extensions": [".py"],
-        "defaultExecutablePath": "$worker_dir/r2p2",
+        "defaultExecutablePath": "python",
+        "defaultWorkerPath": "worker.py",
         "workerIndexing": "true"
     },
     "processOptions": {

@@ -1,9 +1,14 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 import importlib.util
+import multiprocessing.spawn
 import os
+import subprocess
 import sys
+import tempfile
+import textwrap
 import unittest
+from types import ModuleType
 from unittest.mock import patch
 
 from tests.utils import testutils
@@ -642,6 +647,87 @@ class TestDependencyManager(unittest.TestCase):
         # Ensure namespace remains after module cache is removed
         DependencyManager._remove_module_cache(self._customer_deps_path)
         self.assertIsNotNone(common_module)
+
+    def test_remove_module_cache_keeps_main_for_multiprocessing_spawn(self):
+        main_mod = sys.modules.get('__main__')
+        try:
+            dummy_main = ModuleType('__main__')
+            dummy_main.__file__ = os.path.join(
+                self._customer_deps_path, 'worker.py')
+            dummy_main.__spec__ = None
+            sys.modules['__main__'] = dummy_main
+
+            DependencyManager._remove_module_cache(self._customer_deps_path)
+            preparation_data = multiprocessing.spawn.get_preparation_data(
+                'SpawnProcess-1')
+
+            self.assertIs(sys.modules['__main__'], dummy_main)
+            self.assertEqual(
+                os.path.normcase(preparation_data['init_main_from_path']),
+                os.path.normcase(os.path.abspath(dummy_main.__file__)))
+        finally:
+            if main_mod is not None:
+                sys.modules['__main__'] = main_mod
+            else:
+                sys.modules.pop('__main__', None)
+
+    def test_prioritize_customer_dependencies_keeps_spawn_working(self):
+        """Run a real worker-like process whose __main__ lives in the
+        worker dependency path, prioritize customer dependencies, and start
+        a spawned child process.
+        """
+        worker_script = textwrap.dedent('''
+            if __name__ == '__main__':
+                import multiprocessing
+                import os
+                import sys
+
+                from azure_functions_worker.utils.dependency import (
+                    DependencyManager,
+                )
+
+                DependencyManager.initialize()
+                worker_dir = os.path.dirname(os.path.abspath(__file__))
+                assert os.path.normcase(DependencyManager.worker_deps_path) \\
+                    == os.path.normcase(worker_dir), \\
+                    DependencyManager.worker_deps_path
+
+                DependencyManager.prioritize_customer_dependencies()
+                assert '__main__' in sys.modules
+
+                process = multiprocessing.get_context('spawn').Process(
+                    target=os.getpid)
+                process.start()
+                process.join(60)
+                sys.exit(process.exitcode)
+        ''')
+        azure_functions_worker_root = os.path.dirname(os.path.dirname(
+            sys.modules['azure_functions_worker'].__file__))
+        platform_dir = {'win32': 'WINDOWS', 'darwin': 'OSX'}.get(
+            sys.platform, 'LINUX')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            worker_dir = os.path.join(
+                os.path.realpath(tmp), 'python',
+                f'{sys.version_info.major}.{sys.version_info.minor}',
+                platform_dir, 'X64')
+            os.makedirs(worker_dir)
+            script_path = os.path.join(worker_dir, 'worker.py')
+            with open(script_path, 'w') as f:
+                f.write(worker_script)
+
+            env = os.environ.copy()
+            env['PYTHON_ISOLATE_WORKER_DEPENDENCIES'] = '1'
+            env['PYTHONPATH'] = os.pathsep.join(
+                p for p in (azure_functions_worker_root,
+                            env.get('PYTHONPATH')) if p)
+            result = subprocess.run(
+                [sys.executable, script_path], env=env, cwd=tmp,
+                capture_output=True, text=True, timeout=120)
+
+        self.assertEqual(result.returncode, 0,
+                         msg=f'stdout:\n{result.stdout}\n'
+                             f'stderr:\n{result.stderr}')
 
     @unittest.skipIf(sys.version_info.minor >= 13,
                      "The worker brings different protobuf versions"

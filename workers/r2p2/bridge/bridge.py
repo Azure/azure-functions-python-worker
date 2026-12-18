@@ -120,6 +120,7 @@ _loop_thread = None
 
 
 _CONSOLE_LOG_PREFIX = "LanguageWorkerConsoleLog"
+_PYTHON_EXECUTABLE_ENV = "AZURE_FUNCTIONS_WORKER_PYTHON_EXECUTABLE"
 
 # System-log namespaces (App Insights vs Kusto routing): a logger whose name
 # starts with one of these is a System log; everything else (customer code logs
@@ -141,6 +142,20 @@ def _log(msg, *args, level="INFO"):
         msg = msg % args
     stream = sys.stderr if level == "ERROR" else sys.stdout
     print(f"{_CONSOLE_LOG_PREFIX} {level}: {msg}", file=stream, flush=True)
+
+
+def _restore_python_executable():
+    """Restore the interpreter path used by multiprocessing after R2P2 exec."""
+    executable = os.environ.pop(_PYTHON_EXECUTABLE_ENV, None)
+    if not executable:
+        return
+
+    sys.executable = executable
+    if hasattr(sys, "_base_executable"):
+        sys._base_executable = executable
+
+    import multiprocessing
+    multiprocessing.set_executable(executable)
 
 
 def _is_system_log_category(name):
@@ -468,6 +483,7 @@ def configure(workers_dir, function_app_directory, host, request_id="",
               log_sink=None, worker_id=""):
     """Wire up imports and the runtime. Called once from Rust before use."""
     global _host, _log_sink, _request_id, _workers_dir, _worker_id
+    _restore_python_executable()
     _host = host or ""
     _log_sink = log_sink
     _request_id = request_id or ""

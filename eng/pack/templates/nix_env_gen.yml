@@ -2,13 +2,12 @@ parameters:
   pythonVersion: ''
   artifactName: ''
   grpcBuild: ''
-  pipFeed: 'public/PythonWorker_PublicPackages'
 
 steps:
 - task: PipAuthenticate@1
   displayName: 'Authenticate pip to CFS'
   inputs:
-    artifactFeeds: ${{ parameters.pipFeed }}
+    artifactFeeds: 'public/PythonWorker_PublicPackages'
     onlyAddExtraIndex: false
 - task: UsePythonVersion@0
   inputs:

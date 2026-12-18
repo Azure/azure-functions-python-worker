@@ -23,7 +23,6 @@ parameters:
   hostArchitecture: ''
   cpythonSourceSha256: ''
   cpythonWindowsSdkSha256: ''
-  pipFeed: 'public/PythonWorker_PublicPackages'
 
 steps:
 - ${{ if and(eq(parameters.osName, 'WINDOWS'), eq(parameters.architecture, 'arm64')) }}:
@@ -49,7 +48,7 @@ steps:
 - task: PipAuthenticate@1
   displayName: 'Authenticate pip to CFS'
   inputs:
-    artifactFeeds: ${{ parameters.pipFeed }}
+    artifactFeeds: 'public/PythonWorker_PublicPackages'
     onlyAddExtraIndex: false
 - task: UsePythonVersion@0
   inputs:

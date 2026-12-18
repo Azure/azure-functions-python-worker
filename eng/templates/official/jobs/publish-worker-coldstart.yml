@@ -29,7 +29,6 @@ jobs:
             pythonVersion: ${{ parameters.pythonVersion }}
             artifactName: coldstart_worker_py${{ replace(parameters.pythonVersion, '.', '_') }}
             grpcBuild: x86_64-linux-gnu.so
-            pipFeed: public/upstream-public
       - ${{ else }}:
         - template: ../../../pack/templates/r2p2_env_gen.yml
           parameters:
@@ -37,7 +36,7 @@ jobs:
             artifactName: coldstart_worker_py${{ replace(parameters.pythonVersion, '.', '_') }}
             osName: LINUX
             architecture: x64
-            pipFeed: public/upstream-public
+      - template: ../steps/configure-coldstart-pip.yml
       - pwsh: |
           python "$(Build.SourcesDirectory)/eng/scripts/coldstart/stage_payload.py" `
             --worker-stage "$(Build.ArtifactStagingDirectory)" `

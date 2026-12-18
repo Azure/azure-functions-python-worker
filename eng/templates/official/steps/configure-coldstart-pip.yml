@@ -1,0 +1,8 @@
+# UsePythonVersion upgrades pip when it installs an uncached interpreter, and
+# the agents cannot reach pypi.org directly. Configure the index before it.
+steps:
+  - task: PipAuthenticate@1
+    displayName: Authenticate pip to CFS
+    inputs:
+      artifactFeeds: public/upstream-public
+      onlyAddExtraIndex: false

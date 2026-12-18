@@ -1,0 +1,51 @@
+parameters:
+  - name: pythonVersion
+    type: string
+  - name: app
+    type: string
+  - name: runInstances
+    type: string
+
+jobs:
+  - job: Process_Py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+    displayName: Process Python ${{ parameters.pythonVersion }} ${{ parameters.app }}
+    condition: always()
+    variables:
+      hostCommit: $[stageDependencies.Build.BuildHost.outputs['CheckoutHost.hostCommit']]
+    templateContext:
+      outputParentDirectory: $(Build.ArtifactStagingDirectory)
+      outputs:
+        - output: pipelineArtifact
+          targetPath: $(Build.ArtifactStagingDirectory)/coldstart-results
+          artifactName: coldstart_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}
+    steps:
+      - checkout: self
+      - template: ../steps/configure-coldstart-pip.yml
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: '3.12'
+          addToPath: true
+      # Each successful sample published sample_py<v>_<app>_<id>; failed or
+      # skipped samples have none, which processing reports as invalid.
+      - task: DownloadPipelineArtifact@2
+        displayName: Download the sample results
+        continueOnError: true
+        inputs:
+          buildType: current
+          itemPattern: sample_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_*/**
+          targetPath: $(Pipeline.Workspace)/coldstart-samples
+      - pwsh: |
+          python "$(Build.SourcesDirectory)/eng/scripts/coldstart/process_coldstart.py" `
+            --instances $env:COLDSTART_INSTANCES `
+            --python-version $env:COLDSTART_PYTHON_VERSION `
+            --app $env:COLDSTART_APP `
+            --samples-dir "$(Pipeline.Workspace)/coldstart-samples" `
+            --output "$(Build.ArtifactStagingDirectory)/coldstart-results/coldstart-results.json" `
+            --summary "$(Build.ArtifactStagingDirectory)/coldstart-results/summary.md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        displayName: Validate and summarize samples
+        env:
+          COLDSTART_INSTANCES: ${{ replace(parameters.runInstances, ' ', '') }}
+          COLDSTART_PYTHON_VERSION: ${{ parameters.pythonVersion }}
+          COLDSTART_APP: ${{ parameters.app }}
+          COLDSTART_HOST_COMMIT: $(hostCommit)

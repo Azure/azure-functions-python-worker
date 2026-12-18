@@ -1,0 +1,130 @@
+parameters:
+  - name: pythonVersion
+    type: string
+  - name: app
+    type: string
+  - name: instance
+    type: string
+  - name: profileOnly
+    type: boolean
+
+steps:
+  - checkout: self
+  - template: configure-coldstart-pip.yml
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: $(coldstartPythonVersion)
+      allowUnstable: true
+      addToPath: true
+  - download: current
+    artifact: coldstart_host
+    displayName: Download the published Functions Host
+  - task: UseDotNet@2
+    displayName: Install the published Host's .NET SDK and runtime
+    inputs:
+      packageType: sdk
+      useGlobalJson: true
+      workingDirectory: $(Pipeline.Workspace)/coldstart_host
+  - download: current
+    artifact: coldstart_worker_py${{ replace(parameters.pythonVersion, '.', '_') }}
+    displayName: Download the Python ${{ parameters.pythonVersion }} worker and app payload
+  - bash: |
+      set -euo pipefail
+      mkdir "$COLDSTART_ROOT" "$COLDSTART_ROOT/host" "$COLDSTART_ROOT/payload"
+      tar -xzf "$PIPELINE_WORKSPACE/coldstart_host/host.tar.gz" -C "$COLDSTART_ROOT/host"
+      tar -xzf "$PIPELINE_WORKSPACE/$COLDSTART_PAYLOAD/payload.tar.gz" -C "$COLDSTART_ROOT/payload"
+      python "$BUILD_SOURCESDIRECTORY/eng/scripts/coldstart/verify_payload.py" \
+        "$COLDSTART_ROOT/payload" "$COLDSTART_VERSION" "$COLDSTART_APP" "$BUILD_SOURCEVERSION"
+      # Python workers read app packages from this fixed App Service path.
+      sudo rm -rf /home/site/wwwroot
+      sudo install -d -o "$(id -u)" -g "$(id -g)" /home/site/wwwroot
+    displayName: Extract and verify the benchmark artifacts
+    env:
+      COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
+      COLDSTART_PAYLOAD: coldstart_worker_py${{ replace(parameters.pythonVersion, '.', '_') }}
+      COLDSTART_VERSION: ${{ parameters.pythonVersion }}
+      COLDSTART_APP: ${{ parameters.app }}
+  - ${{ if parameters.profileOnly }}:
+    - bash: |
+        set -euo pipefail
+        python -m venv "$COLDSTART_ROOT/profiler"
+        "$COLDSTART_ROOT/profiler/bin/python" -m pip install --only-binary=:all: py-spy==0.4.4
+      displayName: Install pinned Python profiler
+      env:
+        COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
+  - pwsh: |
+      $root = $env:COLDSTART_ROOT
+      # UsePythonVersion prepends its interpreter to PATH, which can also hold
+      # other pythons; take the first. The script verifies it is the requested
+      # Linux x64 CPython version.
+      $python = (Get-Command python -CommandType Application | Select-Object -First 1).Source
+      if (-not $python) { throw 'No python executable found on PATH.' }
+      $profile = @{}
+      $result = @{ ResultFile = "$env:BUILD_ARTIFACTSTAGINGDIRECTORY/coldstart-sample/sample.json" }
+      if ($env:COLDSTART_PROFILE -eq 'true') {
+        $profile = @{ ProfileOnly = $true; PySpyExecutable = "$root/profiler/bin/py-spy" }
+        $result = @{}
+      }
+      # HTTP streaming requires worker init indexing during specialization.
+      $assignment = if ($env:COLDSTART_APP -eq 'HelloHttpStream') { '{"PYTHON_ENABLE_INIT_INDEXING":"1"}' } else { '{}' }
+      & "$env:BUILD_SOURCESDIRECTORY/eng/scripts/coldstart/invoke-coldstart.ps1" `
+        -HostExecutable "$root/host/Microsoft.Azure.WebJobs.Script.WebHost" `
+        -WorkerRoot "$root/payload/worker" `
+        -PythonExecutable $python `
+        -PythonVersion $env:COLDSTART_VERSION -AppRoot "$root/payload/apps/$env:COLDSTART_APP" `
+        -AssignmentEnvironmentJson $assignment `
+        -WorkDirectory "$root/sample" -InstanceId $env:COLDSTART_INSTANCE `
+        -HostCommit (Get-Content -Raw "$env:PIPELINE_WORKSPACE/coldstart_host/host-commit.txt").Trim() `
+        -WorkerCommit $env:BUILD_SOURCEVERSION -AgentImage $env:COLDSTART_AGENT_IMAGE @profile @result
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if ($profile.Count) {
+        $destination = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'coldstart-profile'
+        New-Item -ItemType Directory -Force $destination | Out-Null
+        Copy-Item -LiteralPath "$root/sample/worker.speedscope.json" -Destination $destination
+      }
+    name: Measure
+    displayName: Run Host placeholder specialization and first GET
+    env:
+      COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
+      COLDSTART_VERSION: ${{ parameters.pythonVersion }}
+      COLDSTART_APP: ${{ parameters.app }}
+      COLDSTART_INSTANCE: ${{ parameters.instance }}
+      COLDSTART_PROFILE: ${{ parameters.profileOnly }}
+      COLDSTART_AGENT_IMAGE: $(coldstartAgentImage)
+  - pwsh: |
+      $work = "$env:COLDSTART_ROOT/sample"
+      $status = 0
+      if (Test-Path -LiteralPath "$work/host.identity.json") {
+        @{ workDirectory = $work } | ConvertTo-Json -Compress |
+          python "$env:BUILD_SOURCESDIRECTORY/eng/scripts/coldstart/coldstart_host.py" cleanup
+        $status = $LASTEXITCODE
+      }
+      & sudo rm -rf /home/site/wwwroot
+      foreach ($file in 'host.stdout.log', 'host.stderr.log') {
+        if (Test-Path -LiteralPath "$work/$file") {
+          Get-Content -LiteralPath "$work/$file" | ForEach-Object {
+            Write-Host ("{0}: {1}" -f $file, ($_ -replace '##vso\[', '[logging command] '))
+          }
+        }
+      }
+      exit $status
+    condition: always()
+    displayName: Stop the recorded Host and print redacted logs
+    env:
+      COLDSTART_ROOT: $(Agent.TempDirectory)/coldstart-$(System.JobId)-$(System.JobAttempt)
+  # Output variables fanned in from many matrix legs are occasionally dropped,
+  # so each sample hands its result to Process as an artifact. Results and
+  # profiles are published only when every earlier step succeeded, so a failed
+  # sample keeps its real error and a missing artifact fails the sample.
+  - ${{ if not(parameters.profileOnly) }}:
+    - task: 1ES.PublishPipelineArtifact@1
+      displayName: Publish the sample result
+      inputs:
+        targetPath: $(Build.ArtifactStagingDirectory)/coldstart-sample
+        artifactName: sample_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}_${{ parameters.instance }}
+  - ${{ else }}:
+    - task: 1ES.PublishPipelineArtifact@1
+      displayName: Publish the profile
+      inputs:
+        targetPath: $(Build.ArtifactStagingDirectory)/coldstart-profile
+        artifactName: profile_py${{ replace(parameters.pythonVersion, '.', '_') }}_${{ parameters.app }}

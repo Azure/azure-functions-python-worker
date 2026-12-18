@@ -164,7 +164,8 @@ class PayloadTestCase(unittest.TestCase):
                                     grpc_build)
 
     def cli(self, root, version="3.12", os_name="LINUX", architecture="x64",
-            grpc_build="test.so", check_imports=False):
+            grpc_build="test.so", check_imports=False,
+            check_windows_manifest=False, check_long_path_startup=False):
         command = [sys.executable, "-I", "-S", str(VALIDATOR), str(root),
                    "--python-version", version, "--os", os_name,
                    "--architecture", architecture]
@@ -172,6 +173,10 @@ class PayloadTestCase(unittest.TestCase):
             command += ["--grpc-build", grpc_build]
         if check_imports:
             command += ["--check-imports"]
+        if check_windows_manifest:
+            command += ["--check-windows-manifest"]
+        if check_long_path_startup:
+            command += ["--check-long-path-startup"]
         return subprocess.run(command, capture_output=True, text=True,
                               timeout=30, cwd=self.workspace)
 
@@ -507,6 +512,82 @@ class TestNativeBinaryHeaders(PayloadTestCase):
                                                   "OSX", "arm64")
 
 
+class TestWindowsLongPathValidation(unittest.TestCase):
+    def test_manifest_verification_reads_embedded_long_path_setting(self):
+        manifest = b"""<assembly xmlns="urn:schemas-microsoft-com:asm.v1">
+          <application xmlns="urn:schemas-microsoft-com:asm.v3">
+            <windowsSettings>
+              <longPathAware
+                xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
+                true
+              </longPathAware>
+            </windowsSettings>
+          </application>
+        </assembly>"""
+        api = SimpleNamespace(
+            LoadLibraryExW=mock.Mock(return_value=1),
+            FindResourceW=mock.Mock(return_value=2),
+            LoadResource=mock.Mock(return_value=3),
+            LockResource=mock.Mock(return_value=4),
+            SizeofResource=mock.Mock(return_value=len(manifest)),
+            FreeLibrary=mock.Mock(return_value=1),
+        )
+        with (
+            mock.patch.object(validator.sys, "platform", "win32"),
+            mock.patch.object(validator.ctypes, "WinDLL", return_value=api,
+                              create=True),
+            mock.patch.object(validator.ctypes, "string_at", return_value=manifest),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            validator.verify_windows_long_path_manifest(Path("r2p2.exe"))
+        api.FindResourceW.assert_called_once_with(1, 1, 24)
+        api.FreeLibrary.assert_called_once_with(1)
+
+    def test_manifest_without_long_path_opt_in_is_rejected(self):
+        manifest = b"""<assembly xmlns="urn:schemas-microsoft-com:asm.v1">
+          <application xmlns="urn:schemas-microsoft-com:asm.v3">
+            <windowsSettings>
+              <longPathAware
+                xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
+                false
+              </longPathAware>
+            </windowsSettings>
+          </application>
+        </assembly>"""
+        api = SimpleNamespace(
+            LoadLibraryExW=mock.Mock(return_value=1),
+            FindResourceW=mock.Mock(return_value=2),
+            LoadResource=mock.Mock(return_value=3),
+            LockResource=mock.Mock(return_value=4),
+            SizeofResource=mock.Mock(return_value=len(manifest)),
+            FreeLibrary=mock.Mock(return_value=1),
+        )
+        with (
+            mock.patch.object(validator.sys, "platform", "win32"),
+            mock.patch.object(validator.ctypes, "WinDLL", return_value=api,
+                              create=True),
+            mock.patch.object(validator.ctypes, "string_at", return_value=manifest),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(RuntimeError, "longPathAware=true"),
+        ):
+            validator.verify_windows_long_path_manifest(Path("r2p2.exe"))
+
+    def test_cli_rejects_windows_manifest_check_for_non_windows_payload(self):
+        payload = PayloadTestCase()
+        payload.setUp()
+        self.addCleanup(payload.doCleanups)
+        root = payload.payload("r2p2")
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(VALIDATOR), str(root),
+             "--python-version", "3.15", "--os", "LINUX",
+             "--architecture", "x64", "--check-windows-manifest"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Windows manifest checks require a Windows R2P2 payload",
+                      result.stderr)
+
+
 class TestInterpreterValidation(unittest.TestCase):
     def check(self, version=(3, 12), os_name="WINDOWS", architecture="x64",
               actual_version=(3, 12, 10), platform="win32", machine="AMD64",
@@ -814,10 +895,14 @@ class TestPackagingTemplateWiring(unittest.TestCase):
                    if "validate_worker_payload.py" in script]
         self.assertEqual(len(scripts), 1)
         self.assertIn("python -I -S", scripts[0])
-        self.assertIn("--os ${{ parameters.osName }}", scripts[0])
-        self.assertIn("--architecture ${{ parameters.architecture }}", scripts[0])
+        self.assertIn('"--os", "${{ parameters.osName }}"', scripts[0])
+        self.assertIn('"--architecture", "${{ parameters.architecture }}"',
+                      scripts[0])
         self.assertNotIn("--check-imports", scripts[0])
         self.assertNotIn("--grpc-build", scripts[0])
+        self.assertIn("--check-windows-manifest", scripts[0])
+        self.assertIn("--check-long-path-startup", scripts[0])
+        self.assertIn("LongPathsEnabled", scripts[0])
 
 
 class TestOfficialPipelineOrdering(unittest.TestCase):

@@ -7,7 +7,9 @@
 # ``_log_control_received`` -- including the WorkerMetadataRequest /
 # WorkerLoadRequest naming quirk and the request-ID/worker-ID fields.
 
+import json
 import logging
+import sys
 
 import pytest
 
@@ -99,3 +101,33 @@ def test_env_reload_line(syslog_capture):
 def test_unknown_request_falls_back_to_capitalized_name(syslog_capture):
     bridge._log_control_received("worker_status_request", {})
     assert syslog_capture.last_message == "Received WorkerStatusRequest."
+
+
+def test_dependency_isolation_line_lists_retained_and_evicted(
+        syslog_capture, monkeypatch, tmp_path):
+    workers_dir = tmp_path / "workers"
+    workers_dir.mkdir()
+    workers_dir.joinpath("worker_dependencies.json").write_text(json.dumps({
+        "schema": 1, "distributions": [
+            {"name": "azure-functions", "version": "2.0.0",
+             "requires": ["werkzeug"], "roots": ["azure/functions"]},
+            {"name": "markupsafe", "version": "3.0.2", "requires": [],
+             "roots": ["markupsafe"]},
+            {"name": "werkzeug", "version": "3.1.3", "requires": [],
+             "roots": ["werkzeug"]},
+        ]}), encoding="utf-8")
+    site = tmp_path / "app" / ".python_packages" / "lib" / "site-packages"
+    site.joinpath("Werkzeug-3.1.4.dist-info").mkdir(parents=True)
+    site.joinpath("markupsafe-3.0.2.dist-info").mkdir()
+    monkeypatch.setattr(bridge, "_workers_dir", str(workers_dir))
+    saved_path = list(sys.path)
+    try:
+        bridge._prioritize_customer_dependencies(str(tmp_path / "app"))
+    finally:
+        sys.path[:] = saved_path
+
+    messages = [r.getMessage() for r in syslog_capture.records]
+    assert ("R2P2 dependency isolation: retained=[markupsafe==3.0.2] "
+            "evicted=[azure-functions==2.0.0->requires werkzeug, "
+            "werkzeug==3.1.3->3.1.4] mode=version-aware") in messages
+    assert messages[-1].startswith("Finished prioritize_customer_dependencies: ")

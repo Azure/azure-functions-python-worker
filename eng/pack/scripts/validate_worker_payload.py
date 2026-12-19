@@ -5,12 +5,15 @@
 Structural and native-binary checks work on cross-build hosts. --check-imports
 additionally requires matching target Python/OS/architecture with -I -S, and
 checks legacy/proxy imports and launcher startup without a Functions host.
-R2P2 validation checks layout, pruned packages and executable architecture;
+R2P2 validation checks layout, pruned packages, executable architecture, the
+bundled-dependency manifest and bridge/runtime bytecode;
 its embedded Python/bridge startup requires separate native integration tests.
 """
 
 import argparse
 import importlib
+import importlib.util
+import json
 import os
 import platform
 import re
@@ -30,6 +33,8 @@ PROTO_MODULES = (
 )
 RUNTIMES = ("azure_functions_runtime", "azure_functions_runtime_v1")
 FORBIDDEN_R2P2 = ("azure_functions_worker", "proxy_worker", "grpc", "uvloop")
+R2P2_MANIFEST = "worker_dependencies.json"
+R2P2_BYTECODE_ROOTS = ("bridge",) + RUNTIMES
 
 
 def parse_python_version(value):
@@ -56,7 +61,7 @@ def expected_contents(version, os_name):
     if package == "r2p2":
         files.extend([
             "r2p2.exe" if os_name == "WINDOWS" else "r2p2",
-            "bridge/bridge.py", "bridge/protos_adapter.py",
+            "bridge/bridge.py", "bridge/protos_adapter.py", R2P2_MANIFEST,
         ])
         for runtime in RUNTIMES:
             directories.append(runtime)
@@ -123,6 +128,66 @@ def validate_binary(path, os_name, architecture):
                            f"found machine types {sorted(machines)}")
 
 
+def validate_dependency_manifest(root):
+    """Bridge isolation trusts these roots, so they must exist in the payload."""
+    try:
+        data = json.loads((root / R2P2_MANIFEST).read_text(encoding="utf-8"))
+        distributions = data["distributions"]
+        if data.get("schema") != 1 or not isinstance(distributions, list):
+            raise ValueError("unsupported schema")
+        roots = []
+        for dist in distributions:
+            if not (isinstance(dist["name"], str)
+                    and isinstance(dist["version"], str)
+                    and isinstance(dist["requires"], list)
+                    and isinstance(dist["roots"], list) and dist["roots"]):
+                raise ValueError(f"invalid entry {dist!r}")
+            roots.extend(dist["roots"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(f"Invalid {R2P2_MANIFEST}: {error}") from error
+    if not any(dist["name"] == "azure-functions" for dist in distributions):
+        raise RuntimeError(f"{R2P2_MANIFEST} does not list azure-functions")
+    missing = [name for name in roots if not isinstance(name, str)
+               or ".." in Path(name).parts or Path(name).is_absolute()
+               or not ((root / name).is_dir() or (root / name).is_file())]
+    if missing:
+        raise RuntimeError(f"{R2P2_MANIFEST} roots missing from payload: "
+                           + ", ".join(map(str, missing)))
+
+
+def validate_bytecode(root, version):
+    """Require target-interpreter bytecode for bridge and runtime sources.
+
+    The cache tag pins the target version on any host; the magic number is
+    compared exactly when the validating interpreter is the target version.
+    """
+    tag = f"cpython-{version[0]}{version[1]}"
+    expected = (importlib.util.MAGIC_NUMBER
+                if sys.version_info[:2] == version else None)
+    missing, mismatched, magics = [], [], set()
+    for top in R2P2_BYTECODE_ROOTS:
+        for source in sorted((root / top).rglob("*.py")):
+            if "__pycache__" in source.parts:
+                continue
+            cached = source.parent / "__pycache__" / f"{source.stem}.{tag}.pyc"
+            name = source.relative_to(root).as_posix()
+            if not cached.is_file():
+                missing.append(name)
+                continue
+            with cached.open("rb") as handle:
+                magic = handle.read(4)
+            magics.add(magic)
+            if len(magic) != 4 or magic[2:] != b"\r\n" or (
+                    expected is not None and magic != expected):
+                mismatched.append(name)
+    if missing:
+        raise RuntimeError(f"Missing {tag} bytecode for: " + ", ".join(missing))
+    if mismatched or len(magics) > 1:
+        raise RuntimeError(f"Bytecode does not match Python {version[0]}."
+                           f"{version[1]}: " + ", ".join(mismatched or
+                                                          ["mixed magic numbers"]))
+
+
 def validate_contents(root, version, os_name, architecture, grpc_build=None):
     root = Path(root).resolve()
     # pip's compiler console launcher is separate from grpc_tools/. It is a
@@ -147,6 +212,8 @@ def validate_contents(root, version, os_name, architecture, grpc_build=None):
                                + ", ".join(present))
         binary = "r2p2.exe" if os_name == "WINDOWS" else "r2p2"
         validate_binary(root / binary, os_name, architecture)
+        validate_dependency_manifest(root)
+        validate_bytecode(root, version)
     else:
         if not grpc_build:
             raise ValueError("--grpc-build is required for legacy/proxy payloads")

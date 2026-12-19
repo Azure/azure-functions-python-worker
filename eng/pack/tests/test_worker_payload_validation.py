@@ -11,6 +11,7 @@ import contextlib
 import importlib.util
 import io
 import itertools
+import json
 import os
 import re
 import shutil
@@ -52,6 +53,7 @@ def manifest(package, os_name):
         files += [
             "r2p2.exe" if os_name == "WINDOWS" else "r2p2",
             "bridge/bridge.py", "bridge/protos_adapter.py",
+            "worker_dependencies.json",
             "azure_functions_runtime/native_invocation.py",
             "azure_functions_runtime/utils/executor.py",
             "azure_functions_runtime_v1/native_invocation.py",
@@ -129,6 +131,30 @@ def native_image(os_name, architecture):
             "OSX": macho_image}[os_name](architecture)
 
 
+def target_magic(version):
+    # Any other target gets a well-formed magic the host cannot verify exactly.
+    if sys.version_info[:2] == version:
+        return importlib.util.MAGIC_NUMBER
+    return struct.pack("<H", 4000 + version[1]) + b"\r\n"
+
+
+def write_r2p2_extras(root, version):
+    """Manifest and bytecode that r2p2_deps.sh/.ps1 add after the overlays."""
+    (root / "azure/functions").mkdir(parents=True, exist_ok=True)
+    (root / "worker_dependencies.json").write_text(json.dumps({
+        "schema": 1,
+        "distributions": [{"name": "azure-functions", "version": "2.4.0",
+                           "requires": [], "roots": ["azure/functions"]}],
+    }), encoding="utf-8")
+    tag = f"cpython-{version[0]}{version[1]}"
+    for top in ("bridge",) + RUNTIMES:
+        for source in list((root / top).rglob("*.py")):
+            cache = source.parent / "__pycache__"
+            cache.mkdir(exist_ok=True)
+            (cache / f"{source.stem}.{tag}.pyc").write_bytes(
+                target_magic(version) + bytes(12))
+
+
 class PayloadTestCase(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -139,7 +165,7 @@ class PayloadTestCase(unittest.TestCase):
         self.enterContext(contextlib.redirect_stdout(self.output))
 
     def payload(self, package=LEGACY, os_name="LINUX", architecture="x64",
-                grpc_name="cygrpc.cpython-312-test.so"):
+                grpc_name="cygrpc.cpython-312-test.so", version=(3, 15)):
         root = self.workspace / f"payload with spaces {next(self.counter)}"
         root.mkdir()
         files, directories = manifest(package, os_name)
@@ -152,6 +178,7 @@ class PayloadTestCase(unittest.TestCase):
         if package == "r2p2":
             name = "r2p2.exe" if os_name == "WINDOWS" else "r2p2"
             (root / name).write_bytes(native_image(os_name, architecture))
+            write_r2p2_extras(root, version)
         elif grpc_name is not None:
             directory = root / "grpc/_cython"
             directory.mkdir(parents=True, exist_ok=True)
@@ -326,6 +353,58 @@ class TestPayloadManifests(PayloadTestCase):
         root = self.payload("r2p2", "WINDOWS", "x86")
         with self.assertRaisesRegex(RuntimeError, "does not target WINDOWS arm64"):
             self.contents(root, (3, 15), "WINDOWS", "arm64", None)
+
+    def test_r2p2_rejects_invalid_or_dangling_dependency_manifest(self):
+        bad = {"schema": 2, "distributions": []}
+        cases = (
+            ("not json", "Invalid worker_dependencies.json"),
+            (json.dumps(bad), "Invalid worker_dependencies.json"),
+            (json.dumps({"schema": 1, "distributions": [{"name": "x"}]}),
+             "Invalid worker_dependencies.json"),
+            (json.dumps({"schema": 1, "distributions": [
+                {"name": "werkzeug", "version": "3", "requires": [],
+                 "roots": ["azure/functions"]}]}), "does not list azure-functions"),
+            (json.dumps({"schema": 1, "distributions": [
+                {"name": "azure-functions", "version": "2", "requires": [],
+                 "roots": ["azure/functions", "werkzeug", "../escape"]}]}),
+             r"roots missing from payload: werkzeug, \.\./escape"),
+        )
+        for text, message in cases:
+            with self.subTest(message=message):
+                root = self.payload("r2p2")
+                (root / "worker_dependencies.json").write_text(text)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    self.contents(root, (3, 15), grpc_build=None)
+
+    def test_r2p2_requires_bytecode_for_every_bridge_and_runtime_source(self):
+        for source in ("bridge/protos_adapter.py",
+                       "azure_functions_runtime_v1/utils/executor.py"):
+            with self.subTest(source=source):
+                root = self.payload("r2p2")
+                path = Path(source)
+                (root / path.parent / "__pycache__" /
+                 f"{path.stem}.cpython-315.pyc").unlink()
+                with self.assertRaisesRegex(RuntimeError,
+                                            "Missing cpython-315 bytecode") as caught:
+                    self.contents(root, (3, 15), grpc_build=None)
+                self.assertIn(source, str(caught.exception))
+
+    def test_r2p2_rejects_bytecode_for_another_python(self):
+        root = self.payload("r2p2", version=(3, 14))
+        with self.assertRaisesRegex(RuntimeError, "Missing cpython-315 bytecode"):
+            self.contents(root, (3, 15), grpc_build=None)
+
+    def test_r2p2_rejects_mismatched_or_mixed_magic_numbers(self):
+        version = sys.version_info[:2]
+        target = (version if version >= (3, 15) else (3, 15))
+        pyc = f"bridge/__pycache__/bridge.cpython-{target[0]}{target[1]}.pyc"
+        for magic, message in ((b"\x00\x00\r\n", "bridge/bridge.py|mixed"),
+                               (b"abcd", "bridge/bridge.py")):
+            with self.subTest(magic=magic):
+                root = self.payload("r2p2", version=target)
+                (root / pyc).write_bytes(magic + bytes(12))
+                with self.assertRaisesRegex(RuntimeError, message):
+                    self.contents(root, target, grpc_build=None)
 
 
 class TestGrpcFilenames(PayloadTestCase):
@@ -671,7 +750,8 @@ class TestValidatorCli(PayloadTestCase):
                 ("3.14", PROXY, "cygrpc.cp314-test.so"),
                 ("3.15.0a1", "r2p2", None), ("3.16", "r2p2", None)):
             with self.subTest(value=value):
-                root = self.payload(package, grpc_name=filename)
+                root = self.payload(package, grpc_name=filename,
+                                    version=validator.parse_python_version(value))
                 result = self.cli(root, value, grpc_build=(
                     None if package == "r2p2" else "test.so"))
                 self.assertEqual(result.returncode, 0, result.stderr)

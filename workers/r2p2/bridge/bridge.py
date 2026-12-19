@@ -39,6 +39,7 @@ import importlib
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import traceback
@@ -316,23 +317,146 @@ def _is_protected_module(module_name):
                for prefix in _PROTECTED_MODULE_PREFIXES)
 
 
-def _path_is_under(path, root):
+def _relative_module_path(path, normalized_root):
+    """``path`` relative to an already-normalized root (posix), else None."""
     try:
-        normalized_path = os.path.normcase(os.path.realpath(os.fspath(path)))
-        normalized_root = os.path.normcase(os.path.realpath(os.fspath(root)))
-        return os.path.commonpath((normalized_path, normalized_root)) == \
-            normalized_root
+        normalized = os.path.normcase(os.path.realpath(os.fspath(path)))
+        if os.path.commonpath((normalized, normalized_root)) != normalized_root:
+            return None
+        return os.path.relpath(normalized, normalized_root).replace(os.sep, "/")
     except (OSError, TypeError, ValueError):
-        return False
+        return None
 
 
-def _clear_modules_from_path(path):
-    """Clear imports under *path* without orphaning namespace children."""
+def _is_retained(relative_path, retained_roots):
+    return any(relative_path == root or relative_path.startswith(root + "/")
+               for root in retained_roots)
+
+
+# --- Version-aware isolation ---------------------------------------------
+#
+# Packaging writes ``worker_dependencies.json`` next to the bundled deps (the
+# artifact drops ``*.dist-info``): each bundled third-party distribution's
+# normalized name, version, bundled requirements and module roots. On
+# specialization a worker-loaded distribution is evicted only if the customer
+# ships a different version of it (or of a bundled dependency); otherwise the
+# already-imported modules are kept instead of re-imported from the customer's
+# identical copy. Without a readable manifest every worker module is evicted.
+_DEPENDENCY_MANIFEST = "worker_dependencies.json"
+_dependency_manifests = {}
+
+
+def _normalize_dist_name(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _load_dependency_manifest(workers_dir):
+    """Validated manifest dict for *workers_dir*, or None. Cached per dir."""
+    if workers_dir in _dependency_manifests:
+        return _dependency_manifests[workers_dir]
+    manifest = None
+    try:
+        with open(os.path.join(workers_dir, _DEPENDENCY_MANIFEST),
+                  encoding="utf-8") as file:
+            data = json.load(file)
+        distributions = data["distributions"]
+        if data.get("schema") != 1 or not isinstance(distributions, list):
+            raise ValueError("unsupported manifest")
+        for dist in distributions:
+            if not (isinstance(dist["name"], str)
+                    and isinstance(dist["version"], str)
+                    and isinstance(dist["requires"], list)
+                    and isinstance(dist["roots"], list)
+                    and all(isinstance(r, str) for r in dist["requires"])
+                    and all(isinstance(r, str) and r and not r.startswith("/")
+                            and ".." not in r.split("/")
+                            for r in dist["roots"])):
+                raise ValueError("invalid distribution entry")
+        manifest = data
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        _log("worker dependency manifest unavailable (%s); evicting all "
+             "worker dependencies", e)
+    _dependency_manifests[workers_dir] = manifest
+    return manifest
+
+
+def _customer_distributions(cx_deps):
+    """{normalized name: version} from ``*.dist-info``/``*.egg-info`` names.
+
+    A name with several metadata versions (stale upgrade leftovers) maps to
+    ``"conflicting versions"`` so it never matches a bundled version.
+    """
+    found = {}
+    try:
+        with os.scandir(cx_deps) as entries:
+            for entry in entries:
+                name = entry.name
+                if name.endswith(".dist-info"):
+                    dist, _, version = name[:-len(".dist-info")].partition("-")
+                elif name.endswith(".egg-info"):
+                    parts = name[:-len(".egg-info")].split("-")
+                    dist, version = parts[0], parts[1] if len(parts) > 1 else ""
+                else:
+                    continue
+                if dist:
+                    dist = _normalize_dist_name(dist)
+                    if found.get(dist, version) != version:
+                        version = "conflicting versions"
+                    found[dist] = version
+    except OSError:
+        pass
+    return found
+
+
+def _isolation_plan(manifest, cx_deps):
+    """Return ``(retained, evicted)``.
+
+    ``retained``: {name: worker version}. ``evicted``: {name: reason}, where
+    the reason is the customer's version, ``"unversioned"`` (vendored without
+    metadata) or ``"requires <dist>"`` (a bundled dependency is evicted).
+    """
+    customer = _customer_distributions(cx_deps)
+    bundled = {d["name"]: d for d in manifest["distributions"]}
+    evicted = {}
+    for name, dist in bundled.items():
+        if name in customer:
+            if customer[name] != dist["version"]:
+                evicted[name] = customer[name]
+        elif any(os.path.exists(os.path.join(cx_deps, *root.split("/")))
+                 for root in dist["roots"]):
+            evicted[name] = "unversioned"
+    changed = True
+    while changed:
+        changed = False
+        for name, dist in bundled.items():
+            if name in evicted:
+                continue
+            for required in dist["requires"]:
+                if required in evicted:
+                    evicted[name] = f"requires {required}"
+                    changed = True
+                    break
+    retained = {name: dist["version"] for name, dist in bundled.items()
+                if name not in evicted}
+    return retained, evicted
+
+
+def _clear_modules_from_path(path, retained_roots=()):
+    """Clear imports under *path* without orphaning namespace children.
+
+    Modules under any of *retained_roots* (posix paths relative to *path*) are
+    kept, along with their importer-cache entries.
+    """
     if not path:
+        return
+    try:
+        normalized_root = os.path.normcase(os.path.realpath(os.fspath(path)))
+    except (OSError, TypeError, ValueError):
         return
 
     for cache_path in list(sys.path_importer_cache):
-        if _path_is_under(cache_path, path):
+        relative = _relative_module_path(cache_path, normalized_root)
+        if relative is not None and not _is_retained(relative, retained_roots):
             sys.path_importer_cache.pop(cache_path, None)
 
     cached_modules = {
@@ -344,7 +468,10 @@ def _clear_modules_from_path(path):
         # Namespace parents have no initializer to reload. Their search paths
         # follow sys.path, so keep them attached to surviving customer children.
         module_file = vars(module).get("__file__")
-        if module_file and _path_is_under(module_file, path):
+        if not module_file:
+            continue
+        relative = _relative_module_path(module_file, normalized_root)
+        if relative is not None and not _is_retained(relative, retained_roots):
             modules_to_clear.add(module_name)
 
     # A file-backed package must be removed with all its cached descendants.
@@ -371,6 +498,49 @@ def _clear_modules_from_path(path):
         sys.modules.pop(module_name, None)
 
 
+def _retained_roots(manifest, retained):
+    """Roots of retained distributions, case-normalized like module paths.
+
+    A root equal to, inside, or containing an evicted distribution's root is
+    dropped so shared packages never keep an evicted distribution's modules.
+    """
+    def norm(root):
+        return os.path.normcase(root.replace("/", os.sep)).replace(os.sep, "/")
+
+    kept, evicted = [], []
+    for dist in manifest["distributions"]:
+        target = kept if dist["name"] in retained else evicted
+        target.extend(norm(root) for root in dist["roots"])
+    return [root for root in kept
+            if not any(_is_retained(root, (other,)) or _is_retained(other, (root,))
+                       for other in evicted)]
+
+
+def _isolate_worker_dependencies(cx_deps):
+    """Evict worker-loaded modules the customer's deps override (see above)."""
+    manifest = _load_dependency_manifest(_workers_dir)
+    bundled = {}
+    if manifest is None:
+        _clear_modules_from_path(_workers_dir)
+        retained, evicted, mode = {}, {}, "fallback"
+    else:
+        bundled = {d["name"]: d["version"] for d in manifest["distributions"]}
+        retained, evicted = _isolation_plan(manifest, cx_deps)
+        _clear_modules_from_path(_workers_dir,
+                                 _retained_roots(manifest, retained))
+        mode = "version-aware"
+    try:
+        _syslog.info(
+            "R2P2 dependency isolation: retained=[%s] evicted=[%s] mode=%s",
+            ", ".join(f"{name}=={version}"
+                      for name, version in sorted(retained.items())),
+            ", ".join(f"{name}=={bundled[name]}->{reason}"
+                      for name, reason in sorted(evicted.items())),
+            mode)
+    except Exception:  # logging must never break dependency setup
+        pass
+
+
 def _prioritize_customer_dependencies(function_app_directory):
     """Order ``sys.path`` so the CUSTOMER's dependencies win over the worker's
     bundled deps -- mirroring proxy_worker
@@ -388,7 +558,9 @@ def _prioritize_customer_dependencies(function_app_directory):
     would otherwise leave customer packages at the back. Returns the resolved
     customer deps path (``""`` if none). Before promoting customer deps, cached
     file-backed modules loaded from the worker path are cleared while namespace
-    parents, bridge and runtime modules remain pinned.
+    parents, bridge and runtime modules remain pinned. With a dependency
+    manifest, bundled distributions the customer does not override (absent, or
+    the same version, with no evicted bundled dependency) stay loaded.
 
     Emits the same ``Finished prioritize_customer_dependencies: ...`` System log
     as the classic proxy worker's ``DependencyManager`` so existing Kusto
@@ -396,7 +568,7 @@ def _prioritize_customer_dependencies(function_app_directory):
     """
     cx_deps = _customer_deps_path(function_app_directory)
     if cx_deps and _workers_dir:
-        _clear_modules_from_path(_workers_dir)
+        _isolate_worker_dependencies(cx_deps)
     if _workers_dir:
         _reprioritize_path(_workers_dir, front=True)
     if cx_deps:
@@ -494,6 +666,30 @@ def configure(workers_dir, function_app_directory, host, request_id="",
     _log("Bridge configured. runtime=%r host=%r app_dir=%r cx_deps=%r "
          "python=%s", _rt_name, _host, function_app_directory, cx_deps,
          sys.version.split()[0])
+    if os.getenv("WEBSITE_PLACEHOLDER_MODE", "") == "1":
+        _preload_runtimes()
+
+
+_RUNTIME_PACKAGES = ("azure_functions_runtime", "azure_functions_runtime_v1")
+
+
+def _preload_runtimes():
+    """Import the runtime ``configure`` did not select (placeholder only).
+
+    In a placeholder no app is mounted, so v1 is selected and specialization
+    would import v2 for the first time on the critical path. Runtimes are
+    protected from dependency eviction, so the preloaded modules stay valid.
+    Outside placeholders the app is already mounted and selection is final,
+    so preloading would only add startup cost.
+    """
+    for name in _RUNTIME_PACKAGES:
+        if name == _rt_name or name in sys.modules:
+            continue
+        try:
+            importlib.import_module(name)
+        except Exception as e:
+            _log("could not preload runtime %s: %s", name, e,
+                 level="WARNING")
 
 
 class _WorkerRequest:

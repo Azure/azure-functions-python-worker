@@ -9,9 +9,10 @@
 # and Kusto).
 
 import importlib
+import json
 import logging
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -391,3 +392,238 @@ def test_empty_prioritization_tolerates_logging_error(monkeypatch):
     monkeypatch.setattr(bridge, "_syslog", _BrokenLogger())
 
     assert bridge._prioritize_customer_dependencies("") == ""
+
+
+# --- Version-aware isolation ----------------------------------------------
+def _package(root, name, version):
+    package = root.joinpath(*name.split("."))
+    package.mkdir(parents=True, exist_ok=True)
+    package.joinpath("__init__.py").write_text(
+        f"VERSION = {version!r}\n", encoding="utf-8")
+
+
+def _dist_info(site, name, version):
+    site.joinpath(f"{name}-{version}.dist-info").mkdir(parents=True)
+
+
+def _manifest(workers_dir, *distributions):
+    workers_dir.joinpath("worker_dependencies.json").write_text(json.dumps({
+        "schema": 1,
+        "distributions": [
+            {"name": name, "version": version, "requires": list(requires),
+             "roots": list(roots)}
+            for name, version, requires, roots in distributions],
+    }), encoding="utf-8")
+
+
+@pytest.fixture
+def isolation_env(monkeypatch, tmp_path, restore_sys_path):
+    workers_dir = tmp_path / "workers"
+    app_dir = tmp_path / "app"
+    site = app_dir / ".python_packages" / "lib" / "site-packages"
+    workers_dir.mkdir()
+    site.mkdir(parents=True)
+    monkeypatch.setattr(bridge, "_workers_dir", str(workers_dir))
+    sys.path[:0] = [str(workers_dir)]
+    names = []
+
+    def load(*module_names):
+        names.extend(module_names)
+        return [importlib.import_module(name) for name in module_names]
+
+    try:
+        yield SimpleNamespace(
+            workers=workers_dir, app=app_dir, site=site, load=load)
+    finally:
+        for name in names:
+            sys.modules.pop(name, None)
+
+
+def test_same_version_distribution_is_retained(isolation_env):
+    env = isolation_env
+    _package(env.workers, "r2p2_va_same", "worker")
+    _package(env.site, "r2p2_va_same", "customer")
+    _dist_info(env.site, "r2p2_va_same", "1.0")
+    _manifest(env.workers, ("r2p2-va-same", "1.0", (), ("r2p2_va_same",)))
+    (loaded,) = env.load("r2p2_va_same")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    assert sys.modules["r2p2_va_same"] is loaded
+    assert importlib.import_module("r2p2_va_same").VERSION == "worker"
+
+
+def test_absent_distribution_is_retained(isolation_env):
+    env = isolation_env
+    _package(env.workers, "r2p2_va_absent", "worker")
+    _manifest(env.workers, ("r2p2-va-absent", "1.0", (), ("r2p2_va_absent",)))
+    (loaded,) = env.load("r2p2_va_absent")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    assert sys.modules["r2p2_va_absent"] is loaded
+
+
+def test_different_version_distribution_is_evicted(isolation_env):
+    env = isolation_env
+    _package(env.workers, "r2p2_va_diff", "worker")
+    _package(env.site, "r2p2_va_diff", "customer")
+    _dist_info(env.site, "r2p2_va_diff", "2.0")
+    _manifest(env.workers, ("r2p2-va-diff", "1.0", (), ("r2p2_va_diff",)))
+    env.load("r2p2_va_diff")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    assert "r2p2_va_diff" not in sys.modules
+    assert importlib.import_module("r2p2_va_diff").VERSION == "customer"
+
+
+def test_vendored_distribution_without_metadata_is_evicted(isolation_env):
+    env = isolation_env
+    _package(env.workers, "r2p2_va_vendored", "worker")
+    _package(env.site, "r2p2_va_vendored", "customer")
+    _manifest(env.workers,
+              ("r2p2-va-vendored", "1.0", (), ("r2p2_va_vendored",)))
+    env.load("r2p2_va_vendored")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    assert importlib.import_module("r2p2_va_vendored").VERSION == "customer"
+
+
+def test_evicted_dependency_evicts_matching_dependent(isolation_env):
+    env = isolation_env
+    for name in ("r2p2_va_sdk", "r2p2_va_lib", "r2p2_va_markup"):
+        _package(env.workers, name, "worker")
+        _package(env.site, name, "customer")
+    _dist_info(env.site, "r2p2_va_sdk", "1.0")
+    _dist_info(env.site, "r2p2_va_lib", "1.0")
+    _dist_info(env.site, "r2p2_va_markup", "9.9")
+    _manifest(env.workers,
+              ("r2p2-va-sdk", "1.0", ("r2p2-va-lib",), ("r2p2_va_sdk",)),
+              ("r2p2-va-lib", "1.0", ("r2p2-va-markup",), ("r2p2_va_lib",)),
+              ("r2p2-va-markup", "1.0", (), ("r2p2_va_markup",)))
+    env.load("r2p2_va_sdk", "r2p2_va_lib", "r2p2_va_markup")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    for name in ("r2p2_va_sdk", "r2p2_va_lib", "r2p2_va_markup"):
+        assert name not in sys.modules
+        assert importlib.import_module(name).VERSION == "customer"
+
+
+def test_namespace_child_root_retained_and_unattributed_module_evicted(
+        isolation_env):
+    env = isolation_env
+    _package(env.workers, "r2p2_va_ns.functions", "worker")
+    _package(env.workers, "r2p2_va_unlisted", "worker")
+    _package(env.site, "r2p2_va_unlisted", "customer")
+    _dist_info(env.site, "r2p2_va_ns_functions", "1.0")
+    _manifest(env.workers, ("r2p2-va-ns-functions", "1.0", (),
+                            ("r2p2_va_ns/functions",)))
+    _, child, _ = env.load(
+        "r2p2_va_ns", "r2p2_va_ns.functions", "r2p2_va_unlisted")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    assert sys.modules["r2p2_va_ns.functions"] is child
+    assert importlib.import_module("r2p2_va_unlisted").VERSION == "customer"
+
+
+def test_malformed_manifest_falls_back_to_full_eviction(
+        isolation_env, syslog_capture):
+    env = isolation_env
+    _package(env.workers, "r2p2_va_fallback", "worker")
+    _package(env.site, "r2p2_va_fallback", "customer")
+    _dist_info(env.site, "r2p2_va_fallback", "1.0")
+    env.workers.joinpath("worker_dependencies.json").write_text(
+        '{"schema": 1, "distributions": [{"name": 1}]}', encoding="utf-8")
+    env.load("r2p2_va_fallback")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    assert importlib.import_module("r2p2_va_fallback").VERSION == "customer"
+    assert any(r.getMessage().endswith("mode=fallback")
+               for r in syslog_capture.records)
+
+
+def test_manifest_is_read_once_per_workers_dir(tmp_path, monkeypatch):
+    _manifest(tmp_path, ("r2p2-va-cache", "1.0", (), ("r2p2_va_cache",)))
+    first = bridge._load_dependency_manifest(str(tmp_path))
+    tmp_path.joinpath("worker_dependencies.json").unlink()
+
+    assert bridge._load_dependency_manifest(str(tmp_path)) is first
+
+
+def test_customer_distributions_parse_and_normalize_metadata_names(tmp_path):
+    for name in ("Azure_Functions-2.0.0.dist-info", "zope.interface-7.2.dist-info",
+                 "legacy_pkg-1.2-py3.15.egg-info", "bare.egg-info",
+                 "not_metadata", "README.txt"):
+        tmp_path.joinpath(name).mkdir()
+
+    assert bridge._customer_distributions(str(tmp_path)) == {
+        "azure-functions": "2.0.0",
+        "zope-interface": "7.2",
+        "legacy-pkg": "1.2",
+        "bare": "",
+    }
+    assert bridge._customer_distributions(str(tmp_path / "missing")) == {}
+
+
+def test_legacy_isolation_setting_does_not_change_decisions(
+        isolation_env, monkeypatch):
+    env = isolation_env
+    monkeypatch.setenv("PYTHON_ISOLATE_WORKER_DEPENDENCIES", "true")
+    _package(env.workers, "r2p2_va_setting", "worker")
+    _package(env.site, "r2p2_va_setting", "customer")
+    _dist_info(env.site, "r2p2_va_setting", "1.0")
+    _manifest(env.workers,
+              ("r2p2-va-setting", "1.0", (), ("r2p2_va_setting",)))
+    (loaded,) = env.load("r2p2_va_setting")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    assert sys.modules["r2p2_va_setting"] is loaded
+
+
+def test_shared_root_is_evicted_when_any_owner_is_evicted(isolation_env):
+    env = isolation_env
+    _package(env.workers, "r2p2_va_shared", "worker")
+    _package(env.site, "r2p2_va_shared", "customer")
+    _dist_info(env.site, "r2p2_va_shared_core", "2.0")
+    _manifest(env.workers,
+              ("r2p2-va-shared-core", "1.0", (), ("r2p2_va_shared",)),
+              ("r2p2-va-shared-plugin", "1.0", (), ("r2p2_va_shared",)))
+    env.load("r2p2_va_shared")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    assert importlib.import_module("r2p2_va_shared").VERSION == "customer"
+
+
+def test_conflicting_customer_metadata_versions_are_evicted(isolation_env):
+    env = isolation_env
+    _package(env.workers, "r2p2_va_dupe", "worker")
+    _package(env.site, "r2p2_va_dupe", "customer")
+    _dist_info(env.site, "r2p2_va_dupe", "1.0")
+    _dist_info(env.site, "R2P2_va_dupe", "0.9")
+    _manifest(env.workers, ("r2p2-va-dupe", "1.0", (), ("r2p2_va_dupe",)))
+    env.load("r2p2_va_dupe")
+
+    bridge._prioritize_customer_dependencies(str(env.app))
+
+    assert importlib.import_module("r2p2_va_dupe").VERSION == "customer"
+
+
+@pytest.mark.parametrize("entry", [
+    {"requires": "werkzeug", "roots": ["x"]},
+    {"requires": [], "roots": "x"},
+    {"requires": [], "roots": ["../escape"]},
+    {"requires": [], "roots": ["/abs"]},
+])
+def test_manifest_rejects_non_list_or_unsafe_fields(tmp_path, entry):
+    tmp_path.joinpath("worker_dependencies.json").write_text(json.dumps({
+        "schema": 1,
+        "distributions": [dict(name="x", version="1", **entry)]}))
+
+    assert bridge._load_dependency_manifest(str(tmp_path)) is None

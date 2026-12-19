@@ -433,6 +433,102 @@ def test_configure_uses_custom_script_name_and_tolerates_missing_tls(
                for _, message in messages)
 
 
+def test_configure_preloads_the_runtime_it_did_not_select(
+        monkeypatch, tmp_path, reset_bridge_state):
+    monkeypatch.setenv("WEBSITE_PLACEHOLDER_MODE", "1")
+    placeholder_dir = tmp_path / "placeholder"
+    placeholder_dir.mkdir()
+    v1_runtime = _runtime_module("azure_functions_runtime_v1")
+    v2_runtime = _runtime_module("azure_functions_runtime")
+    monkeypatch.setitem(sys.modules, v1_runtime.__name__, v1_runtime)
+    monkeypatch.delitem(sys.modules, v2_runtime.__name__, raising=False)
+    imported = []
+    real_import_module = importlib.import_module
+
+    def import_module(name):
+        if name == v2_runtime.__name__:
+            imported.append(name)
+            sys.modules[name] = v2_runtime
+            return v2_runtime
+        return real_import_module(name)
+
+    monkeypatch.setattr(importlib, "import_module", import_module)
+    monkeypatch.setattr(
+        bridge, "_prioritize_customer_dependencies", lambda directory: "")
+    monkeypatch.setattr(bridge, "_start_loop", lambda: None)
+    monkeypatch.setattr(bridge, "_install_rpc_logging", lambda: None)
+    monkeypatch.setattr(bridge, "_log", lambda *args, **kwargs: None)
+    try:
+        bridge.configure("", str(placeholder_dir), None)
+
+        assert bridge._rt is v1_runtime
+        assert imported == ["azure_functions_runtime"]
+        assert sys.modules["azure_functions_runtime"] is v2_runtime
+    finally:
+        sys.modules.pop(v2_runtime.__name__, None)
+
+
+def test_configure_preload_failure_only_warns(
+        monkeypatch, tmp_path, reset_bridge_state):
+    monkeypatch.setenv("WEBSITE_PLACEHOLDER_MODE", "1")
+    placeholder_dir = tmp_path / "placeholder"
+    placeholder_dir.mkdir()
+    v1_runtime = _runtime_module("azure_functions_runtime_v1")
+    monkeypatch.setitem(sys.modules, v1_runtime.__name__, v1_runtime)
+    monkeypatch.delitem(sys.modules, "azure_functions_runtime", raising=False)
+    real_import_module = importlib.import_module
+
+    def import_module(name):
+        if name == "azure_functions_runtime":
+            raise ImportError("broken v2 runtime")
+        return real_import_module(name)
+
+    monkeypatch.setattr(importlib, "import_module", import_module)
+    monkeypatch.setattr(
+        bridge, "_prioritize_customer_dependencies", lambda directory: "")
+    monkeypatch.setattr(bridge, "_start_loop", lambda: None)
+    monkeypatch.setattr(bridge, "_install_rpc_logging", lambda: None)
+    logs = []
+    monkeypatch.setattr(
+        bridge, "_log", lambda message, *args, level="INFO":
+        logs.append((level, message % args if args else message)))
+
+    bridge.configure("", str(placeholder_dir), None)
+
+    assert bridge._rt is v1_runtime
+    assert ("WARNING", "could not preload runtime azure_functions_runtime: "
+            "broken v2 runtime") in logs
+
+
+def test_configure_outside_placeholder_does_not_preload(
+        monkeypatch, tmp_path, reset_bridge_state):
+    monkeypatch.delenv("WEBSITE_PLACEHOLDER_MODE", raising=False)
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    v1_runtime = _runtime_module("azure_functions_runtime_v1")
+    monkeypatch.setitem(sys.modules, v1_runtime.__name__, v1_runtime)
+    monkeypatch.delitem(sys.modules, "azure_functions_runtime", raising=False)
+    imported = []
+    real_import_module = importlib.import_module
+
+    def import_module(name):
+        if name == "azure_functions_runtime":
+            imported.append(name)
+        return real_import_module(name)
+
+    monkeypatch.setattr(importlib, "import_module", import_module)
+    monkeypatch.setattr(
+        bridge, "_prioritize_customer_dependencies", lambda directory: "")
+    monkeypatch.setattr(bridge, "_start_loop", lambda: None)
+    monkeypatch.setattr(bridge, "_install_rpc_logging", lambda: None)
+    monkeypatch.setattr(bridge, "_log", lambda *args, **kwargs: None)
+
+    bridge.configure("", str(app_dir), None)
+
+    assert bridge._rt is v1_runtime
+    assert imported == []
+
+
 class _Response:
     def __init__(self, value):
         self.value = value

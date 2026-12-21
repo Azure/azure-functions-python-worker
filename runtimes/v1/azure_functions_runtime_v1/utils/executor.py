@@ -3,11 +3,11 @@
 
 import asyncio
 import contextvars
-import functools
 
 from typing import Any
 
 from ..bindings import context as context_module
+from ..otel import configure_opentelemetry, otel_manager
 
 
 def get_current_loop():
@@ -36,8 +36,13 @@ def run_sync_func(invocation_id, context, func, params):
         context.thread_local_storage.invocation_id = invocation_id
         token = invocation_id_cv.set(invocation_id)
         try:
-            result = functools.partial(execute_sync, func)
-            return result(params)
+            if (otel_manager.get_azure_monitor_available()
+                    or otel_manager.get_otel_libs_available()):
+                # A pooled thread must not retain this invocation's span.
+                invocation_context = contextvars.copy_context()
+                invocation_context.run(configure_opentelemetry, context)
+                return invocation_context.run(execute_sync, func, params)
+            return execute_sync(func, params)
         finally:
             invocation_id_cv.reset(token)
             context.thread_local_storage.invocation_id = None

@@ -194,11 +194,8 @@ cp runtimes/v1/azure_functions_runtime_v1/utils/executor.py \
 cp workers/.artifactignore "$DEPS" 2>/dev/null || true
 
 # Bundled-dependency manifest (the artifact copy drops *.dist-info) for the
-# bridge's version-aware isolation, then bytecode for the whole payload so cold
-# start neither compiles nor writes worker .pyc files. unchecked-hash keeps the
-# .pyc valid after zip/NuGet/extraction changes file timestamps.
+# bridge's version-aware isolation.
 python "$BUILD_SOURCESDIRECTORY/eng/pack/scripts/r2p2_dependency_manifest.py" "$DEPS"
-python -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$DEPS"
 
 echo "R2P2 artifact staged under: $DEPS"
 ls -1 "$DEPS"

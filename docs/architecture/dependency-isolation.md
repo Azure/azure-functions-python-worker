@@ -45,3 +45,24 @@ flowchart LR
     Evict --> Reorder
     Reorder --> Invalidate["importlib.invalidate_caches()<br/>+ _select_runtime(app_dir)"]
 ```
+
+### Python 3.15+ Version-Aware Isolation
+
+Unlike Python ≤ 3.12, where `PYTHON_ISOLATE_WORKER_DEPENDENCIES` gated eviction, 3.15+ R2P2 always isolates. It evicts only the bundled packages that the customer's `.python_packages` actually conflicts with. This avoids re-importing `azure.functions` and `werkzeug` on cold start when the app does not ship different versions of them.
+
+1. **Bundled-dependency manifest**: Packaging (`eng/pack/scripts/r2p2_dependency_manifest.py`) writes `worker_dependencies.json` into the payload. It lists each bundled third-party distribution's normalized name, version, bundled requirements, and module roots, for example `azure-functions` → `azure/functions`. The worker-owned runtimes are never listed, and they stay protected.
+2. **Customer versions**: At specialization, the bridge reads customer distribution names and versions from the `*.dist-info` and `*.egg-info` directory names in `.python_packages/lib/site-packages`. It never opens files.
+3. **Keep or evict** (exact version strings after name normalization):
+    - **Retained**: the customer does not ship the distribution, or ships the same version.
+    - **Evicted**: the customer ships a different version, or ships the package roots without metadata (vendored).
+    - **Evicted**: the distribution requires another bundled distribution that is evicted (transitive).
+    - **Evicted**: any worker module under `workers_dir` that no manifest root covers.
+4. **Fallback**: If the manifest is missing or invalid, the bridge evicts every worker-backed module, as before.
+5. **Not configurable**: No app setting changes this behaviour, and `PYTHON_ISOLATE_WORKER_DEPENDENCIES` is ignored on 3.15+.
+6. **Diagnostics**: Each specialization logs one system line, for example `R2P2 dependency isolation: retained=[werkzeug==3.1.9, ...] evicted=[azure-functions==2.4.0->1.24.0] mode=version-aware`. Each eviction shows the worker version followed by the customer version, `unversioned`, or `requires <dist>`. The mode is `fallback` when the manifest cannot be used.
+
+A related cold-start measure runs alongside isolation:
+
+- **Runtime preload**: `bridge.configure()` also imports the runtime it did not select. In a placeholder it selects v1 because no `function_app.py` exists yet, so it preloads v2, and selecting the v2 runtime at reload finds it already in `sys.modules`.
+
+`validate_worker_payload.py` rejects R2P2 payloads that lack a valid manifest. The payload does not ship `.pyc` files.

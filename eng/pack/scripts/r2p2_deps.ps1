@@ -174,13 +174,9 @@ Copy-Item 'runtimes\v1\azure_functions_runtime_v1\utils\executor.py' `
 Copy-Item 'workers\.artifactignore' $DEPS -Force -ErrorAction SilentlyContinue
 
 # Bundled-dependency manifest (the artifact copy drops *.dist-info) for the
-# bridge's version-aware isolation, then bytecode for the whole payload so cold
-# start neither compiles nor writes worker .pyc files. unchecked-hash keeps the
-# .pyc valid after zip/NuGet/extraction changes file timestamps.
+# bridge's version-aware isolation.
 python "$env:BUILD_SOURCESDIRECTORY\eng\pack\scripts\r2p2_dependency_manifest.py" $DEPS
 if ($LASTEXITCODE -ne 0) { throw 'Writing the R2P2 dependency manifest failed.' }
-python -m compileall -q -f -j 0 --invalidation-mode unchecked-hash $DEPS
-if ($LASTEXITCODE -ne 0) { throw 'Compiling the R2P2 payload failed.' }
 
 Write-Host "R2P2 artifact staged under: $DEPS"
 Get-ChildItem $DEPS | Select-Object -ExpandProperty Name

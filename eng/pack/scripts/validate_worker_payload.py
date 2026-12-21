@@ -5,14 +5,13 @@
 Structural and native-binary checks work on cross-build hosts. --check-imports
 additionally requires matching target Python/OS/architecture with -I -S, and
 checks legacy/proxy imports and launcher startup without a Functions host.
-R2P2 validation checks layout, pruned packages, executable architecture, the
-bundled-dependency manifest and bridge/runtime bytecode;
+R2P2 validation checks layout, pruned packages, executable architecture and
+the bundled-dependency manifest;
 its embedded Python/bridge startup requires separate native integration tests.
 """
 
 import argparse
 import importlib
-import importlib.util
 import json
 import os
 import platform
@@ -34,7 +33,6 @@ PROTO_MODULES = (
 RUNTIMES = ("azure_functions_runtime", "azure_functions_runtime_v1")
 FORBIDDEN_R2P2 = ("azure_functions_worker", "proxy_worker", "grpc", "uvloop")
 R2P2_MANIFEST = "worker_dependencies.json"
-R2P2_BYTECODE_ROOTS = ("bridge",) + RUNTIMES
 
 
 def parse_python_version(value):
@@ -155,39 +153,6 @@ def validate_dependency_manifest(root):
                            + ", ".join(map(str, missing)))
 
 
-def validate_bytecode(root, version):
-    """Require target-interpreter bytecode for bridge and runtime sources.
-
-    The cache tag pins the target version on any host; the magic number is
-    compared exactly when the validating interpreter is the target version.
-    """
-    tag = f"cpython-{version[0]}{version[1]}"
-    expected = (importlib.util.MAGIC_NUMBER
-                if sys.version_info[:2] == version else None)
-    missing, mismatched, magics = [], [], set()
-    for top in R2P2_BYTECODE_ROOTS:
-        for source in sorted((root / top).rglob("*.py")):
-            if "__pycache__" in source.parts:
-                continue
-            cached = source.parent / "__pycache__" / f"{source.stem}.{tag}.pyc"
-            name = source.relative_to(root).as_posix()
-            if not cached.is_file():
-                missing.append(name)
-                continue
-            with cached.open("rb") as handle:
-                magic = handle.read(4)
-            magics.add(magic)
-            if len(magic) != 4 or magic[2:] != b"\r\n" or (
-                    expected is not None and magic != expected):
-                mismatched.append(name)
-    if missing:
-        raise RuntimeError(f"Missing {tag} bytecode for: " + ", ".join(missing))
-    if mismatched or len(magics) > 1:
-        raise RuntimeError(f"Bytecode does not match Python {version[0]}."
-                           f"{version[1]}: " + ", ".join(mismatched or
-                                                          ["mixed magic numbers"]))
-
-
 def validate_contents(root, version, os_name, architecture, grpc_build=None):
     root = Path(root).resolve()
     # pip's compiler console launcher is separate from grpc_tools/. It is a
@@ -213,7 +178,6 @@ def validate_contents(root, version, os_name, architecture, grpc_build=None):
         binary = "r2p2.exe" if os_name == "WINDOWS" else "r2p2"
         validate_binary(root / binary, os_name, architecture)
         validate_dependency_manifest(root)
-        validate_bytecode(root, version)
     else:
         if not grpc_build:
             raise ValueError("--grpc-build is required for legacy/proxy payloads")

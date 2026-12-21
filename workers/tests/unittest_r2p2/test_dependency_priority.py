@@ -11,6 +11,7 @@
 import importlib
 import json
 import logging
+import os
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -627,3 +628,32 @@ def test_manifest_rejects_non_list_or_unsafe_fields(tmp_path, entry):
         "distributions": [dict(name="x", version="1", **entry)]}))
 
     assert bridge._load_dependency_manifest(str(tmp_path)) is None
+
+
+def test_relative_module_path_dir_cache_matches_realpath(tmp_path):
+    root = tmp_path / "workers"
+    (root / "pkg").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    inside_file = root / "pkg" / "mod.py"
+    outside_file = outside / "mod.py"
+    for path in (inside_file, outside_file):
+        path.write_text("")
+    files = [inside_file, outside_file, root / "pkg" / "missing.py"]
+    try:
+        (outside / "linked_dir").symlink_to(root / "pkg", target_is_directory=True)
+        (outside / "linked_file.py").symlink_to(inside_file)
+        files += [outside / "linked_dir" / "mod.py", outside / "linked_file.py"]
+    except (OSError, NotImplementedError):
+        pass  # symlinks unavailable (e.g. unprivileged Windows)
+    normalized_root = os.path.normcase(os.path.realpath(root))
+    cache = {}
+
+    for path in files:
+        assert (bridge._relative_module_path(path, normalized_root, cache)
+                == bridge._relative_module_path(path, normalized_root))
+    assert bridge._relative_module_path(
+        inside_file, normalized_root, cache) == "pkg/mod.py"
+    assert bridge._relative_module_path(
+        outside_file, normalized_root, cache) is None
+    assert len(cache) < len(files)

@@ -35,6 +35,7 @@ Contract exposed to Rust (Rust owns all prost encoding/decoding):
     shutdown() -> None
 """
 import asyncio
+import concurrent.futures
 import importlib
 import json
 import logging
@@ -263,9 +264,44 @@ def _run_coro(coro):
     ``concurrent.futures.Future.result()`` waits on a threading primitive, which
     releases the GIL, so the loop thread can make progress while Rust's calling
     thread is parked here. No deadlock.
+
+    The result is set from inside the coroutine rather than by
+    ``run_coroutine_threadsafe``'s done-callback: that callback is queued behind
+    any task the handler scheduled (e.g. the HTTP v2 server started on
+    environment reload), which would otherwise run before Rust gets the
+    response.
     """
-    fut = asyncio.run_coroutine_threadsafe(coro, _loop)
-    return fut.result()
+    result = concurrent.futures.Future()
+
+    async def run():
+        try:
+            value = await coro
+        except asyncio.CancelledError:
+            # Match run_coroutine_threadsafe: callers see
+            # concurrent.futures.CancelledError (an Exception).
+            result.cancel()
+            raise
+        except BaseException as exc:
+            result.set_exception(exc)
+            raise
+        result.set_result(value)
+
+    outer = asyncio.run_coroutine_threadsafe(run(), _loop)
+    outer.add_done_callback(lambda done: _copy_outcome(done, result))
+    return result.result()
+
+
+def _copy_outcome(source, target):
+    """Propagate *source*'s outcome if the coroutine never completed *target*
+    (e.g. it was cancelled before it started)."""
+    if target.done():
+        return
+    if source.cancelled():
+        target.cancel()
+    elif source.exception() is not None:
+        target.set_exception(source.exception())
+    else:
+        target.set_result(source.result())
 
 
 def _reprioritize_path(path, front):
@@ -317,10 +353,24 @@ def _is_protected_module(module_name):
                for prefix in _PROTECTED_MODULE_PREFIXES)
 
 
-def _relative_module_path(path, normalized_root):
-    """``path`` relative to an already-normalized root (posix), else None."""
+def _relative_module_path(path, normalized_root, dir_cache=None):
+    """``path`` relative to an already-normalized root (posix), else None.
+
+    With *dir_cache*, each parent directory is resolved once; a file that is
+    itself a symlink is still resolved on its own, so results are unchanged.
+    """
     try:
-        normalized = os.path.normcase(os.path.realpath(os.fspath(path)))
+        path = os.fspath(path)
+        head, tail = os.path.split(path)
+        if dir_cache is not None and tail and not os.path.islink(path):
+            head = head or os.curdir
+            real_dir = dir_cache.get(head)
+            if real_dir is None:
+                real_dir = dir_cache[head] = os.path.realpath(head)
+            real = os.path.join(real_dir, tail)
+        else:
+            real = os.path.realpath(path)
+        normalized = os.path.normcase(real)
         if os.path.commonpath((normalized, normalized_root)) != normalized_root:
             return None
         return os.path.relpath(normalized, normalized_root).replace(os.sep, "/")
@@ -464,13 +514,14 @@ def _clear_modules_from_path(path, retained_roots=()):
         if isinstance(module, ModuleType) and not _is_protected_module(name)
     }
     modules_to_clear = set()
+    dir_cache = {}
     for module_name, module in cached_modules.items():
         # Namespace parents have no initializer to reload. Their search paths
         # follow sys.path, so keep them attached to surviving customer children.
         module_file = vars(module).get("__file__")
         if not module_file:
             continue
-        relative = _relative_module_path(module_file, normalized_root)
+        relative = _relative_module_path(module_file, normalized_root, dir_cache)
         if relative is not None and not _is_retained(relative, retained_roots):
             modules_to_clear.add(module_name)
 

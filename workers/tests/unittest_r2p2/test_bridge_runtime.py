@@ -2,11 +2,13 @@
 # Licensed under the MIT License.
 
 import asyncio
+import concurrent.futures
 import contextvars
 import importlib
 import logging
 import sys
 import threading
+import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -327,6 +329,59 @@ def test_bridge_loop_runs_coroutines_and_shutdown_stops_runtime(
     bridge._loop_thread.join(timeout=2)
     assert calls == ["stop"]
     assert not bridge._loop_thread.is_alive()
+
+
+def test_run_coro_returns_before_tasks_the_handler_scheduled(
+        monkeypatch, reset_bridge_state):
+    monkeypatch.setattr(bridge, "_loop", None)
+    monkeypatch.setattr(bridge, "_loop_thread", None)
+    bridge._start_loop()
+    events = []
+
+    def slow_startup():
+        time.sleep(0.5)  # e.g. uvicorn Config.load on its first step
+        events.append("scheduled task ran")
+
+    async def blocking_task():
+        slow_startup()
+
+    async def handler():
+        asyncio.get_running_loop().create_task(blocking_task())
+        return "response"
+
+    assert bridge._run_coro(handler()) == "response"
+    events.append("response returned")
+    deadline = time.monotonic() + 5
+    while len(events) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    assert events == ["response returned", "scheduled task ran"]
+
+
+def test_run_coro_propagates_handler_exceptions(
+        monkeypatch, reset_bridge_state):
+    monkeypatch.setattr(bridge, "_loop", None)
+    monkeypatch.setattr(bridge, "_loop_thread", None)
+    bridge._start_loop()
+
+    async def failing():
+        raise ValueError("handler failed")
+
+    with pytest.raises(ValueError, match="handler failed"):
+        bridge._run_coro(failing())
+
+
+def test_run_coro_reports_cancellation_as_concurrent_cancelled_error(
+        monkeypatch, reset_bridge_state):
+    monkeypatch.setattr(bridge, "_loop", None)
+    monkeypatch.setattr(bridge, "_loop_thread", None)
+    bridge._start_loop()
+
+    async def cancelled():
+        raise asyncio.CancelledError
+
+    with pytest.raises(concurrent.futures.CancelledError):
+        bridge._run_coro(cancelled())
 
 
 def test_shutdown_tolerates_missing_state_and_runtime_error(monkeypatch):

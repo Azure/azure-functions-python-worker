@@ -1,2 +1,4 @@
+# Pre-release extension with the lazy uvicorn import (cold start test).
+--find-links local_wheels
 azure-functions
-azurefunctions-extensions-http-fastapi
+azurefunctions-extensions-http-fastapi==1.0.2.dev1

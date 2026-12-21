@@ -284,3 +284,18 @@ def test_add_cx_deps_to_sys_path_none_path_no_action(
     assert sys.path == original_sys_path
     mock_clear.assert_not_called()
     mock_is_azure.assert_called_once()
+
+
+def test_remove_module_cache_keeps_main(monkeypatch):
+    import types
+    main_mod = types.ModuleType("__main__")
+    main_mod.__file__ = "/mock/worker/worker.py"
+    other_mod = types.ModuleType("some_worker_dep")
+    other_mod.__file__ = "/mock/worker/some_worker_dep.py"
+    monkeypatch.setitem(sys.modules, "__main__", main_mod)
+    monkeypatch.setitem(sys.modules, "some_worker_dep", other_mod)
+
+    DependencyManager._remove_module_cache("/mock/worker")
+
+    assert sys.modules["__main__"] is main_mod
+    assert "some_worker_dep" not in sys.modules

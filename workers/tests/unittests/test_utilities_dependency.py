@@ -634,6 +634,22 @@ class TestDependencyManager(unittest.TestCase):
         DependencyManager._remove_module_cache(self._customer_deps_path)
         self.assertNotIn('common_module', sys.modules)
 
+    def test_remove_module_cache_keeps_main(self):
+        import types
+        main_mod = types.ModuleType('__main__')
+        main_mod.__file__ = os.path.join(
+            self._customer_deps_path, 'worker.py')
+        other_mod = types.ModuleType('some_dep')
+        other_mod.__file__ = os.path.join(
+            self._customer_deps_path, 'some_dep.py')
+        sys.modules['__main__'] = main_mod
+        sys.modules['some_dep'] = other_mod
+
+        DependencyManager._remove_module_cache(self._customer_deps_path)
+
+        self.assertIs(sys.modules['__main__'], main_mod)
+        self.assertNotIn('some_dep', sys.modules)
+
     def test_remove_module_cache_with_namespace_remain(self):
         # Create common_module namespace
         sys.path.append(self._customer_deps_path)

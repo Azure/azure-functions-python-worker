@@ -13,7 +13,6 @@ mod control;
 mod convert;
 mod log;
 mod pb;
-mod prefetch;
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -191,11 +190,6 @@ fn parse_args_from(raw: impl IntoIterator<Item = String>) -> Result<Args> {
 /// invocations are in flight at once.
 async fn process_message(raw: Bytes) -> Result<Option<Vec<u8>>> {
     let decoded = StreamingMessage::decode(raw.clone()).ok();
-    if let Some(streaming_message::Content::FunctionEnvironmentReloadRequest(r)) =
-        decoded.as_ref().and_then(|sm| sm.content.as_ref())
-    {
-        prefetch::start(&r.function_app_directory);
-    }
     let invocation_fid = decoded.as_ref().and_then(|sm| match &sm.content {
         Some(streaming_message::Content::InvocationRequest(r)) => Some(r.function_id.clone()),
         _ => None,
@@ -259,10 +253,6 @@ async fn main() -> Result<()> {
         tx.clone(),
     )
     .context("configure python bridge")?;
-    pyo3::Python::attach(|py| {
-        let version = py.version_info();
-        prefetch::set_python_version(version.major, version.minor);
-    });
     log::info("Python bridge configured.");
 
     let endpoint = Endpoint::from_shared(args.uri.clone())

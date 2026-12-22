@@ -61,9 +61,8 @@ Unlike Python ≤ 3.12, where `PYTHON_ISOLATE_WORKER_DEPENDENCIES` gated evictio
 5. **Not configurable**: No app setting changes this behaviour, and `PYTHON_ISOLATE_WORKER_DEPENDENCIES` is ignored on 3.15+.
 6. **Diagnostics**: Each specialization logs one system line, for example `R2P2 dependency isolation: retained=[werkzeug==3.1.9, ...] evicted=[azure-functions==2.4.0->1.24.0] mode=version-aware`. Each eviction shows the worker version followed by the customer version, `unversioned`, or `requires <dist>`. The mode is `fallback` when the manifest cannot be used.
 
-Related cold-start measures run alongside isolation:
+A related cold-start measure runs alongside isolation:
 
 - **Runtime preload**: `bridge.configure()` also imports the runtime it did not select. In a placeholder it selects v1 because no `function_app.py` exists yet, so it preloads v2, and selecting the v2 runtime at reload finds it already in `sys.modules`.
-- **App read-ahead**: When the environment reload request arrives, the Rust worker (`workers/r2p2/src/prefetch.rs`) starts background threads that read the app's `.py`, `.pyc`, `.so` and `.pyd` files, including `.python_packages`, so Python's imports find them in the OS page cache. It runs once per process, skips files built for other Python versions, stops at 256 MB, and logs one `R2P2 prefetch:` line. Nothing waits for it.
 
 `validate_worker_payload.py` rejects R2P2 payloads that lack a valid manifest. The payload does not ship `.pyc` files.

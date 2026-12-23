@@ -990,6 +990,47 @@ mod tests {
     }
 
     #[test]
+    fn invocation_response_maps_cookies_from_the_python_adapter() {
+        let _lock = crate::TEST_PYTHON_IMPORT_LOCK.lock().unwrap();
+        Python::attach(|py| {
+            let source = std::ffi::CString::new(concat!(
+                include_str!("../bridge/protos_adapter.py"),
+                r#"
+def cookie_response():
+    cookie = RpcHttpCookie(name="test", value="hello//world",
+                           domain=NullableString(""), path=NullableString("/"))
+    http = RpcHttp(status_code=200, cookies=[cookie])
+    return InvocationResponse(return_value=TypedData(http=http)).to_dict()
+"#
+            ))
+            .unwrap();
+            let adapter = pyo3::types::PyModule::from_code(
+                py,
+                &source,
+                c"protos_adapter.py",
+                c"cookie_response_adapter_test",
+            )
+            .unwrap();
+            let response = adapter.getattr("cookie_response").unwrap().call0().unwrap();
+            let response = py_to_invocation_response(py, &response, "inv-1").unwrap();
+            let Some(typed_data::Data::Http(http)) = response.return_value.unwrap().data else {
+                panic!("expected HTTP return value");
+            };
+            let [cookie] = http.cookies.as_slice() else {
+                panic!("expected one cookie");
+            };
+            assert_eq!(cookie.value, "hello//world");
+            assert!(cookie.domain.is_none());
+            assert_eq!(
+                cookie.path.as_ref().unwrap().string,
+                Some(crate::pb::messages::nullable_string::String::Value(
+                    "/".into()
+                ))
+            );
+        });
+    }
+
+    #[test]
     fn invocation_response_maps_output_data_and_missing_values() {
         Python::attach(|py| {
             let output_with_data = PyDict::new(py);

@@ -149,6 +149,26 @@ async def return_http(request: Request):
     return Response('<h1>Hello World™</h1>', media_type='text/html')
 
 
+@fast_app.get("/cookies")
+async def cookies(delete: bool = False):
+    response = Response(content='OK-cookies', media_type='text/plain')
+    if delete:
+        response.delete_cookie(
+            '__Host-test', path='/', secure=True, httponly=True,
+            samesite='lax',
+        )
+    else:
+        response.set_cookie(
+            '__Host-test', 'value', path='/', secure=True, httponly=True,
+            samesite='lax',
+        )
+    response.set_cookie(
+        'domain-test', 'domain-value', domain='example.com', path='/',
+        secure=True, httponly=True, samesite='strict',
+    )
+    return response
+
+
 @fast_app.get("/unhandled_error")
 async def unhandled_error():
     1 / 0

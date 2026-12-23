@@ -36,6 +36,15 @@ def r2p2_v2_response(req: func.HttpRequest) -> func.HttpResponse:
         'Set-Cookie',
         'r2p2_v2_theme=dark; Path=/; SameSite=Lax',
     )
+    response.headers.add(
+        'Set-Cookie',
+        '__Host-test=value; Path=/; Secure; HttpOnly; SameSite=Lax',
+    )
+    response.headers.add(
+        'Set-Cookie',
+        'domain-test=domain-value; Domain=example.com; Path=/; Secure; '
+        'HttpOnly; SameSite=Strict',
+    )
     return response
 
 

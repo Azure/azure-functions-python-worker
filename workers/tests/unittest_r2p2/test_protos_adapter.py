@@ -200,13 +200,13 @@ def test_nullable_cookie_and_http_values_serialize_without_protobuf():
     assert cookie.to_dict() == {
         "name": "session",
         "value": "abc",
-        "domain": {"value": "example.com"},
-        "path": {"value": "/api"},
-        "expires": {"seconds": 1234},
-        "secure": {"value": True},
-        "http_only": {"value": False},
+        "domain": "example.com",
+        "path": "/api",
+        "expires": 1234,
+        "secure": True,
+        "http_only": False,
         "same_site": 2,
-        "max_age": {"value": 30.5},
+        "max_age": 30.5,
     }
     assert http.to_dict() == {
         "status_code": "201",
@@ -216,12 +216,27 @@ def test_nullable_cookie_and_http_values_serialize_without_protobuf():
         "enable_content_negotiation": True,
     }
     assert protos.RpcHttpCookie().to_dict() == {
-        "name": "", "value": "", "domain": None, "path": None,
-        "expires": None, "secure": None, "http_only": None,
+        "name": "", "value": "", "domain": None, "path": "",
+        "expires": None, "secure": False, "http_only": False,
         "same_site": 0, "max_age": None}
     assert protos.RpcHttp().to_dict() == {
         "status_code": "", "headers": {}, "body": None, "cookies": [],
         "enable_content_negotiation": False}
+
+
+@pytest.mark.parametrize("path", ["", "/", "/api"])
+def test_http_output_omits_empty_cookie_domain_without_changing_path(path):
+    cookie = protos.RpcHttpCookie(
+        name="test", value="hello//world",
+        domain=protos.NullableString(""),
+        path=protos.NullableString(path),
+    )
+    http = protos.RpcHttp(status_code=200, cookies=[cookie])
+
+    [serialized_cookie] = http.to_dict()["cookies"]
+    assert serialized_cookie["domain"] is None
+    assert serialized_cookie["path"] == path
+    assert serialized_cookie["value"] == "hello//world"
 
 
 @pytest.mark.parametrize(

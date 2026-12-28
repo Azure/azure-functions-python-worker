@@ -33,7 +33,7 @@ def register_function_dir(path: PathLike) -> None:
             sys.modules[_AZURE_NAMESPACE].__path__ = _submodule_dirs
     except TypeError as e:
         raise RuntimeError('Path (%s) is incompatible with fspath. '
-                           'It is of type %s.', path, type(path), e)
+                           'It is of type %s.' % (path, type(path))) from e
 
 
 def install() -> None:
@@ -72,7 +72,7 @@ def load_function(name: str, directory: str, script_file: str,
     except ValueError:
         raise RuntimeError(
             'script path %s is not relative to the specified '
-            'directory %s', script_file, directory
+            'directory %s' % (script_file, directory)
         )
 
     last_part = rel_script_path.parts[-1]
@@ -80,7 +80,7 @@ def load_function(name: str, directory: str, script_file: str,
     if ext != '.py':
         raise RuntimeError(
             'cannot load function %s: '
-            'invalid Python filename %s', name, script_file)
+            'invalid Python filename %s' % (name, script_file))
 
     modname_parts = [_AZURE_NAMESPACE]
     modname_parts.extend(rel_script_path.parts[:-1])
@@ -97,6 +97,6 @@ def load_function(name: str, directory: str, script_file: str,
     if func is None or not callable(func):
         raise RuntimeError(
             'cannot load function %s: function %s() is not '
-            'present in %s', name, entry_point, rel_script_path)
+            'present in %s' % (name, entry_point, rel_script_path))
 
     return func

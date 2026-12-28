@@ -73,9 +73,9 @@ def load_binding_registry() -> None:
         raise AttributeError('BINDING_REGISTRY is None. azure-functions '
                              'library not found. Sys Path: %s. '
                              'Sys Modules: %s. '
-                             'python-packages Path exists: %s.',
-                             sys.path, sys.modules,
-                             os.path.exists(CUSTOMER_PACKAGES_PATH))
+                             'python-packages Path exists: %s.'
+                             % (sys.path, sys.modules,
+                                os.path.exists(CUSTOMER_PACKAGES_PATH)))
 
     if sys.version_info.minor >= BASE_EXT_SUPPORTED_PY_MINOR_VERSION:
         try:

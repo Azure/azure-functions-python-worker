@@ -113,10 +113,9 @@ def to_nullable_timestamp(date_time: Optional[Union[datetime, int]],
                 except ImportError:
                     raise ImportError(
                         "protobuf not found when trying to "
-                        "import Timestamp."
+                        "import Timestamp. "
                         "Sys Path: %s. "
-                        "Sys Modules: %s. ",
-                        sys.path, sys.modules)
+                        "Sys Modules: %s. " % (sys.path, sys.modules))
 
             return protos.NullableTimestamp(
                 value=timestamp_type(seconds=int(time_in_seconds)))

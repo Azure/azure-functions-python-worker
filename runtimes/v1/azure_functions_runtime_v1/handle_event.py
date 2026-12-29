@@ -213,8 +213,8 @@ async def invocation_request(request):
 
         if call_result is not None and not fi.has_return:
             raise RuntimeError(
-                'function %s without a $return binding'
-                'returned a non-None value', repr(fi.name))
+                'function %s without a $return binding '
+                'returned a non-None value' % repr(fi.name))
 
         output_data = []
         if fi.output_types:

@@ -564,7 +564,7 @@ class Dispatcher(metaclass=DispatcherMeta):
                     func_request.metadata.directory
                 )
             except Exception as ex:
-                logging.error("Failed to load extensions: ", ex)
+                logging.error("Failed to load extensions: %s", ex)
                 raise
 
             logger.info('Successfully processed FunctionLoadRequest, '
